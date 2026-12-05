@@ -210,6 +210,9 @@
         check(await sb.from("invoices").update({ status, paid_on: status === "bezahlt" ? new Date().toISOString().slice(0, 10) : null }).eq("id", id));
       },
       // Beleg nachträglich einem Schüler zuordnen
+      async markInvoicesPrinted(ids) {
+        if (ids.length) check(await sb.rpc("mark_invoices_printed", { p_ids: ids }));
+      },
       async setInvoiceRecipient(id, company, billTo) {
         return check(await sb.rpc("set_invoice_recipient", { p_id: id, p_company: company || null, p_bill_to: billTo }));
       },
@@ -570,6 +573,9 @@
       async setInvoiceStatus(id, status) {
         const inv = (load().invoices || []).find(i => i.id === id);
         inv.status = status; inv.paid_on = status === "bezahlt" ? new Date().toISOString().slice(0, 10) : null; save();
+      },
+      async markInvoicesPrinted(ids) {
+        const d = load(); (d.invoices || []).forEach(i => { if (ids.includes(i.id) && !i.printed_at) i.printed_at = new Date().toISOString(); }); save();
       },
       async setInvoiceRecipient(id, company, billTo) {
         const inv = (load().invoices || []).find(i => i.id === id);

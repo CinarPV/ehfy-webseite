@@ -966,3 +966,4 @@ dialog.sign-big::backdrop { background: #fff; }
 .pv-wait { color: #fff; text-align: center; margin-top: 40px; font-weight: 700; }
 .pv-hint { flex-basis: 100%; }
 .pv-hint:empty { display: none; }
+.inv-month-row td { background: var(--soft, #f1f7f8); font-weight: 800; color: var(--aid-dark, #0b7b7f); text-transform: capitalize; padding-top: 10px; }

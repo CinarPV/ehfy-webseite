@@ -1988,7 +1988,7 @@
 
   // ---------- Anwesenheit, Ausfallgebühr und zweite Chance ----------
   const FEE = cfg.documents.noShowFee;
-  let attRegs = [], attById = {};
+  let attRegs = [], attById = {}, attInvs = [];
   const attOpen = new Set(); // geöffnete Ordner bleiben beim Aktualisieren offen
   const dayText = iso => new Date(iso).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
   const shortDay = s => new Date(s.length > 10 ? s : s + "T12:00").toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
@@ -2223,7 +2223,7 @@
             ${b("bescheinigung", "Bescheinigungen (alle)")}${b("quittung", "Quittungen (Bar)")}${b("rechnung", "Rechnungen (PayPal/Überweisung)")}${b("teilnehmerliste", "Teilnehmerliste")}</div></div>
           <h4 style="margin:16px 0 4px">Einzeln je Schüler</h4>`
           + (here.length ? here.map(r => `<div class="att-row" data-att="${r.id}"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)}<span class="small muted" style="display:block;font-weight:400">geb. ${birthText(r.birth_date)}</span></div>
-            <div class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-one-print="datenblatt">Datenblatt</button><button class="btn btn-sm btn-ghost" type="button" data-one-print="bescheinigung">Bescheinigung</button>${isST(r) ? '<button class="btn btn-sm btn-ghost" type="button" data-st-print>Sehtest-Protokoll</button>' : ""}${r.payment_method === "bar" ? '<button class="btn btn-sm btn-ghost" type="button" data-one-print="quittung">Quittung</button>' : ""}${r.payment_method === "paypal" || r.payment_method === "ueberweisung" || r.payment_method === "bar" ? '<button class="btn btn-sm btn-ghost" type="button" data-one-print="rechnung">Rechnung</button>' : ""}</div></div>`).join("")
+            <div class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-one-print="datenblatt">Datenblatt</button><button class="btn btn-sm btn-ghost" type="button" data-one-print="bescheinigung">Bescheinigung</button>${isST(r) ? '<button class="btn btn-sm btn-ghost" type="button" data-st-print>Sehtest-Protokoll</button>' : ""}${billBtns(r, attInvs)}</div></div>`).join("")
             : '<p class="small muted">Noch niemand da.</p>');
       } else if (attTab === "bezahlung") {
         const here = list.filter(r => !absent(r));
@@ -2261,6 +2261,8 @@
     } catch (e) { /* nicht schlimm */ }
     attRegs = regsAll;
     attById = Object.fromEntries(courses.map(c => [c.id, c]));
+    // Vorhandene Belege (für „Quittung 26-04 öffnen“ statt „erstellen“)
+    try { const from = localDate(new Date(Date.now() - 60 * 864e5)); attInvs = await db.invoicesForRegistrations(regsAll.filter(r => { const c = attById[r.course_id]; return c && dayOf(c.starts_at) >= from; }).map(r => r.id)); } catch (e) { attInvs = []; }
     const today = localDate(new Date());
     // Die Anwesenheit zeigt nur den Kurstag. Abgehakt wird danach unter „Termine“.
     // Oben: heute und vergangene Kurse (ab Neustart 14.11.2026), bei denen noch etwas fehlt.
@@ -2531,6 +2533,8 @@
       try { if (await payClick(ev, r)) { await loadCourses(); return; } } catch (e) { errBox.textContent = e.message; return; }
     }
     if (r && ev.target.closest("[data-reg-edit]")) return openEdit(r);
+    const bill = ev.target.closest("[data-bill]");
+    if (r && bill) return billAction(bill.dataset.bill, bill.dataset.billType, r, courseOf(r), () => loadCourses()).catch(e => { errBox.textContent = e.message; });
     const one = ev.target.closest("[data-one-print]");
     if (r && one) return runDoc(one.dataset.onePrint, [r], courseOf(r), msg => { errBox.textContent = msg; });
     if (r && ev.target.closest("[data-mails]")) return showMails(r.id, `${r.first_name} ${r.last_name}`).catch(e => { errBox.textContent = e.message; });
@@ -2702,8 +2706,7 @@
       ${off ? "" : `<div class="btn-row">
         <button class="btn btn-sm btn-ghost" type="button" data-sc-print="bescheinigung">Bescheinigung</button>
         <button class="btn btn-sm btn-ghost" type="button" data-sc-print="datenblatt">Datenblatt</button>
-        <button class="btn btn-sm btn-ghost" type="button" data-sc-print="quittung">Quittung</button>
-        <button class="btn btn-sm btn-ghost" type="button" data-sc-print="rechnung">Rechnung</button>
+        ${billBtns(r, studentInvs)}
         <button class="btn btn-sm" type="button" data-reg-edit>✎ Daten ändern</button>
       </div>`}
       <details class="sc-more" data-scmore="${r.id}" ${scMoreOpen.has(r.id) ? "open" : ""}><summary class="small">Mehr … (Kurstag ändern, Papier-Protokoll, Nummer, Gutschein, Löschen)</summary>
@@ -2819,6 +2822,8 @@
       await loadStudents();
       return;
     }
+    const bill = ev.target.closest("[data-bill]");
+    if (bill) return billAction(bill.dataset.bill, bill.dataset.billType, r, courseFor(r), () => loadStudents()).catch(e => show(e.message));
     const mailKind = ev.target.closest("[data-sc-mail]");
     if (mailKind) {
       return (async () => {
@@ -3930,15 +3935,49 @@
         const many = missing > 1 ? `${missing} ${label}en` : label;
         const skipped = single ? 0 : people.filter(r => !has(r) && !billable(r, type) && r.payment_method !== OWN).length;
         pdfDialog(await build(true, single), name.replace(".pdf", "_Vorschau.pdf"), null, {
-          label: single ? `${label} trotzdem erstellen (nicht auf der Teilnehmerliste, Nummer wird fest vergeben)` : `${many} erstellen (Nummer fest vergeben)`,
-          run: async () => pdfDialog(await build(false, single), name)
+          label: single ? `🖨 ${label} drucken (nicht auf der Teilnehmerliste – Nummer wird jetzt vergeben)` : `🖨 ${many} drucken (Nummer wird jetzt vergeben)`,
+          run: async () => { const bytes = await build(false, single); await markPrinted(type, people); pdfDialog(bytes, name); }
         });
         $("pd-title").textContent = `${label}-Vorschau – noch keine Nummer`;
         if (skipped) $("pd-name").textContent += ` · ${skipped} ${skipped === 1 ? "Schüler steht" : "Schüler stehen"} nicht auf der Teilnehmerliste und ${skipped === 1 ? "bekommt" : "bekommen"} keine ${label}.`;
         return;
       }
     }
-    showPdf(await build(false), name, win);
+    const bytes = await build(false);
+    if (type) await markPrinted(type, people);
+    showPdf(bytes, name, win);
+  }
+  // Je Schüler: Vorschau (ohne Nummer) oder erstellen (Nummer wird vergeben, Beleg steht dann unter „Rechnungen“)
+  const billBtns = (r, invs) => ["quittung", "rechnung"].map(t => {
+    const L = t === "quittung" ? "Quittung" : "Rechnung";
+    const h = (invs || []).find(i => i.registration_id === r.id && i.type === t && i.status !== "storniert" && !i.draft);
+    return h ? `<button class="btn btn-sm btn-ghost" type="button" data-bill="make" data-bill-type="${t}">📄 ${L} ${esc(h.number)} öffnen</button>`
+      : `<button class="btn btn-sm btn-ghost" type="button" data-bill="preview" data-bill-type="${t}">${L}-Vorschau</button><button class="btn btn-sm" type="button" data-bill="make" data-bill-type="${t}">${L} erstellen</button>`;
+  }).join("");
+  async function billAction(mode, type, r, course, done) {
+    await ensurePdf();
+    const L = type === "quittung" ? "Quittung" : "Rechnung";
+    if (mode === "preview") {
+      const b = await docBytes(type, [r], course, false, true, true);
+      if (!b) throw new Error(`Für ${r.first_name} ${r.last_name} gibt es keine ${L}.`);
+      pdfDialog(b, `${L}_Vorschau_${r.last_name}_${r.first_name}.pdf`, null, {
+        label: `🖨 ${L} erstellen (Nummer wird jetzt vergeben)`, run: () => billAction("make", type, r, course, done) });
+      $("pd-title").textContent = `${L}-Vorschau – noch keine Nummer`;
+      return;
+    }
+    const list = await billsForOne(type, r, course);
+    if (!list.length) return;
+    await markPrinted(type, [r]);
+    const bytes = type === "quittung" ? await receiptPdf(list) : await EHFYDocs.invoices(list, await issuer(), loadFont, cfg.documents.paymentDays);
+    pdfDialog(bytes, `${L}_${list[0].number}_${r.last_name}_${r.first_name}.pdf`);
+    if (done) done();
+  }
+  // Belege, die gedruckt (geöffnet) werden, bekommen den Vermerk „gedruckt“
+  async function markPrinted(type, people) {
+    try {
+      const list = (await db.invoicesForRegistrations(people.map(r => r.id))).filter(i => i.type === type && !i.draft && !i.printed_at);
+      await db.markInvoicesPrinted(list.map(i => i.id));
+    } catch (e) { /* Vermerk nicht kritisch */ }
   }
 
   async function runDoc(kind, people, course = current, showError = msg => { $("doc-error").textContent = msg; }) {
@@ -4102,21 +4141,26 @@
       ${sent.map(i => `<tr><td>${new Date(i.sent_at).toLocaleDateString("de-DE")}</td><td><strong>${esc(billName(i))}</strong></td>
         <td>${i.type === "quittung" ? "Quittung" : "Rechnung"} ${esc(i.number)} · ${eur(i.total)}</td><td class="small">${esc(i.sent_to || "")}</td><td>${INV_STATUS[i.status]} <button class="btn btn-sm btn-ghost" type="button" data-show-mail="${i.id}" data-reg="${i.registration_id || ""}" data-who="${esc(billName(i))}">📄 Text</button></td></tr>`).join("")}
       </tbody></table></div>` : '<p class="muted small">In dieser Auswahl wurde noch nichts per E-Mail verschickt.</p>'}</details>`;
-    $("inv-rows").innerHTML = shown.length ? shown.map(i => `
+    const MONTH_NAME = d => new Date(d + "T12:00").toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+    let lastMonth = "";
+    $("inv-rows").innerHTML = shown.length ? [...shown].sort((a, b) => String(b.issued_on).localeCompare(String(a.issued_on)) || (b.seq || 0) - (a.seq || 0)).map(i => {
+      const m = String(i.issued_on).slice(0, 7), head = m !== lastMonth ? `<tr class="inv-month-row"><td colspan="7">${MONTH_NAME(i.issued_on)}</td></tr>` : "";
+      lastMonth = m;
+      return head + `
       <tr class="${i.status === "storniert" ? "is-past" : ""}">
         <td><strong>${esc(i.number)}</strong>${i.draft ? '<br><span class="small muted">Nummer folgt beim Abgleich</span>' : ""}</td>
         <td>${new Date(i.issued_on + "T12:00").toLocaleDateString("de-DE")}</td>
         <td>${i.type === "quittung" ? "Quittung" : "Rechnung"}</td>
         <td>${esc(billName(i))}${forOffice(i) ? "" : '<br><span class="small muted">nicht auf der Teilnehmerliste – nicht im Download</span>'}${i.registration_id ? "" : `<br><button class="btn btn-sm" data-inv="link" data-id="${i.id}">Schüler zuordnen</button>`}</td>
         <td><strong>${eur(i.total)}</strong></td>
-        <td>${INV_STATUS[i.status]}${i.sent_at ? `<br><span class="mail-badge" title="${esc(i.sent_to || "")}">✉ gesendet ${new Date(i.sent_at).toLocaleDateString("de-DE")}</span>` : ""}</td>
+        <td>${INV_STATUS[i.status]}${i.sent_at ? `<br><span class="mail-badge" title="${esc(i.sent_to || "")}">✉ gesendet ${new Date(i.sent_at).toLocaleDateString("de-DE")}</span>` : ""}${i.printed_at ? `<br><span class="small muted">🖨 gedruckt ${new Date(i.printed_at).toLocaleDateString("de-DE")}</span>` : ""}</td>
         <td><div class="btn-row">
           <button class="btn btn-sm btn-outline" data-inv="pdf" data-id="${i.id}">PDF</button>
           ${i.status !== "storniert" && !i.draft ? `<button class="btn btn-sm btn-outline" data-inv="mail" data-id="${i.id}">E-Mail</button>` : ""}
           ${i.status === "offen" ? `<button class="btn btn-sm btn-outline" data-inv="paid" data-id="${i.id}">bezahlt</button>` : ""}
           ${i.status !== "storniert" ? `<button class="btn btn-sm btn-outline" data-inv="cancel" data-id="${i.id}" title="Stornieren">✕</button>` : ""}
         </div></td>
-      </tr>`).join("") : '<tr><td colspan="7" class="muted">Für diese Auswahl gibt es keine Rechnungen oder Quittungen.</td></tr>';
+      </tr>`; }).join("") : '<tr><td colspan="7" class="muted">Für diese Auswahl gibt es keine Rechnungen oder Quittungen.</td></tr>';
   }
 
   // Beleg ohne Schüler: passenden Schüler suchen, zuordnen und fehlende Daten (Adresse, E-Mail, Geburtsdatum) ergänzen
@@ -4157,6 +4201,7 @@
   }
   async function invoicePdf(inv, win) {
     await ensurePdf();
+    if (!inv.draft && !inv.printed_at) db.markInvoicesPrinted([inv.id]).catch(() => {});
     const bytes = inv.type === "quittung"
       ? await receiptPdf([inv])
       : await EHFYDocs.invoice(inv, await issuer(), loadFont, cfg.documents.paymentDays);
