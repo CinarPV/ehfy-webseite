@@ -2220,6 +2220,7 @@
     return `<div class="att-row" data-att="${r.id}">${nameBlock(r, ` · <strong>${eur(priceOf(r))}</strong>${r.package === "komplett" ? " (mit Sehtest)" : ""}`)}
       ${payOnly(r)}
       ${r.street && r.city ? "" : '<button class="btn btn-sm btn-ghost" type="button" data-reg-edit style="color:var(--danger)">Adresse fehlt – eintragen</button>'}
+      ${companyLine(r)}
       <details class="att-more" data-more="${r.id}" ${attMoreOpen.has(r.id) ? "open" : ""}><summary class="small">Gutschein …</summary>${discountControls(r)}</details>
     </div>`;
   }
@@ -2566,6 +2567,7 @@
       try { if (await payClick(ev, r)) { await loadCourses(); return; } } catch (e) { errBox.textContent = e.message; return; }
     }
     if (r && ev.target.closest("[data-reg-edit]")) return openEdit(r);
+    if (r && ev.target.closest("[data-bill-co]")) return billCompanyAsk(r).then(() => loadCourses()).catch(e => { errBox.textContent = e.message; });
     const bill = ev.target.closest("[data-bill]");
     if (r && bill && bill.dataset.bill === "edit") { const inv = attInvs.find(i => i.id === bill.dataset.billId); if (inv) return correctBill(inv).then(() => loadCourses()).catch(e => { errBox.textContent = e.message; }); return; }
     if (r && bill) return billAction(bill.dataset.bill, bill.dataset.billType, r, courseOf(r), () => loadCourses()).catch(e => { errBox.textContent = e.message; });
@@ -2751,6 +2753,7 @@
         </div>
         ${isST(r) ? "" : '<div class="btn-row"><button class="btn btn-sm btn-ghost" type="button" data-st-run>Sehtest trotzdem durchführen (kein Sehtest-Wunsch)</button></div>'}
         ${r.sehtest_nr ? '<div class="btn-row"><button class="btn btn-sm btn-ghost" type="button" data-st-nr>Protokoll-Nr. ändern</button><button class="btn btn-sm btn-ghost" type="button" data-st-again>Neuer Sehtest (neue Nr.)</button></div>' : ""}
+        ${off ? "" : companyLine(r)}
         ${off ? "" : '<div class="btn-row"><button class="btn btn-sm btn-ghost" type="button" data-sc-mail="rechnung">✉ Rechnung per E-Mail senden (auch an Betrieb)</button><button class="btn btn-sm btn-ghost" type="button" data-sc-mail="quittung">✉ Quittung per E-Mail senden</button></div>'}
         ${off ? "" : discountControls(r)}
         <div style="margin-top:8px"><button class="btn btn-sm btn-ghost" type="button" data-sc-del style="color:var(--danger)">✕ Aus der Liste löschen</button></div>
@@ -2871,6 +2874,7 @@
     const printKind = ev.target.closest("[data-sc-print]");
     if (printKind) return runDoc(printKind.dataset.scPrint, [r], courseFor(r), show);
     if (ev.target.closest("[data-reg-edit]")) return openEdit(r);
+    if (ev.target.closest("[data-bill-co]")) return billCompanyAsk(r).then(() => loadStudents()).catch(e => show(e.message));
     if (ev.target.closest("[data-sc-del]")) {
       if (!confirm(`${r.first_name} ${r.last_name} endgültig aus der Liste löschen?${protoDone(r) ? "\n\nDas Sehtest-Protokoll bleibt erhalten (unter Sehtests)." : ""}`)) return;
       try { await removeRegistration(r); await loadStudents(); } catch (e) { show(e.message); }
@@ -3880,7 +3884,9 @@
         const data = {
           type, registration_id: r.id, status: cash || paidVia ? "bezahlt" : "offen", payment: cash ? "bar" : "ueberweisung",
           issued_on: cash ? day : localDate(new Date()), service_date: day,
-          recipient: { name: `${r.first_name} ${r.last_name}`, birth_date: r.birth_date || null, street: r.street || "", zip: r.zip || "", city: r.city || "", email: r.email || "", ...(paidVia ? { paid_via: paidVia } : {}), ...(!billable(r, type) ? { manual: true } : {}) },
+          recipient: { name: `${r.first_name} ${r.last_name}`, birth_date: r.birth_date || null, street: r.street || "", zip: r.zip || "", city: r.city || "", email: r.email || "", ...(paidVia ? { paid_via: paidVia } : {}), ...(!billable(r, type) ? { manual: true } : {}),
+            // Zahlt eine Firma/Schule für den Schüler: Rechnung an diesen Empfänger
+            ...(type === "rechnung" && r.bill_company && r.bill_company.name ? { company: r.bill_company, bill_to: "firma" } : {}) },
           items: [...EHFYDocs.receiptItems(r, course, cfg.packages),
             ...(Number(r.discount) > 0 ? [{ text: `Gutschein${r.discount_note ? ": " + r.discount_note : ""}`, qty: 1, price: -Number(r.discount) }] : [])]
         };
@@ -4330,6 +4336,47 @@
       }
     } catch (e) { alert(e.message); }
   });
+
+  // ---------- Rechnungsempfänger je Schüler (Firma, Schule …) ----------
+  const companyLine = r => `<div class="att-btns"><span class="small">${r.bill_company && r.bill_company.name ? `🏢 Rechnung an: <strong>${esc(r.bill_company.name)}</strong>` : "Rechnung an den Teilnehmer"}</span>
+    <button class="btn btn-sm btn-ghost" type="button" data-bill-co>${r.bill_company && r.bill_company.name ? "Empfänger ändern" : "🏢 Firma/Schule zahlt …"}</button></div>`;
+  function billCompanyAsk(r) {
+    return new Promise(resolve => {
+      const co = r.bill_company || {};
+      const d = document.createElement("dialog");
+      d.className = "qr-dlg";
+      d.innerHTML = `<h3 style="margin:0 0 4px">Rechnungsempfänger für ${esc(r.first_name)} ${esc(r.last_name)}</h3>
+        <p class="small muted" style="margin:0 0 10px">Zahlt eine Firma, Schule oder ein Amt? Dann geht die Rechnung an diesen Empfänger, mit „Teilnehmer/in: ${esc(r.first_name)} ${esc(r.last_name)}“. Gibt es schon eine Rechnung, wird sie mit gleicher Nummer umgestellt.</p>
+        <div class="form-grid">
+          <div class="field full"><label for="bc-name">Firma / Schule</label><input id="bc-name" value="${esc(co.name || "")}"></div>
+          <div class="field full"><label for="bc-attn">z. Hd. (freiwillig)</label><input id="bc-attn" value="${esc(co.attn || "")}"></div>
+          <div class="field full"><label for="bc-street">Straße und Nr.</label><input id="bc-street" value="${esc(co.street || "")}"></div>
+          <div class="field"><label for="bc-zip">PLZ</label><input id="bc-zip" inputmode="numeric" value="${esc(co.zip || "")}"></div>
+          <div class="field"><label for="bc-city">Ort</label><input id="bc-city" value="${esc(co.city || "")}"></div>
+          <div class="field full"><label for="bc-email">E-Mail (für die Rechnung)</label><input id="bc-email" type="email" value="${esc(co.email || "")}"></div>
+        </div>
+        <p class="form-error" id="bc-error" role="alert"></p>
+        <div class="btn-row"><button class="btn" type="button" id="bc-ok">Speichern</button>${co.name ? '<button class="btn btn-ghost" type="button" id="bc-del">Doch der Teilnehmer zahlt</button>' : ""}<button class="btn btn-ghost" type="button" id="bc-cancel">Abbrechen</button></div>`;
+      document.body.appendChild(d);
+      const close = () => { d.close(); d.remove(); resolve(); };
+      $("bc-cancel").onclick = close;
+      const apply = async company => {
+        await db.updateRegistration(r.id, { bill_company: company });
+        r.bill_company = company;
+        // Vorhandene Rechnung (Kursgebühr) gleich mit umstellen – gleiche Nummer
+        const bill = (await db.invoicesForRegistrations([r.id])).find(i => i.type === "rechnung" && i.status !== "storniert" && !String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr"));
+        if (bill) await db.setInvoiceRecipient(bill.id, company, company ? "firma" : "person");
+        close();
+      };
+      $("bc-ok").onclick = async () => {
+        const c = { name: $("bc-name").value.trim(), attn: $("bc-attn").value.trim(), street: $("bc-street").value.trim(), zip: $("bc-zip").value.trim(), city: $("bc-city").value.trim(), email: $("bc-email").value.trim() };
+        if (!c.name) { $("bc-error").textContent = "Bitte den Namen der Firma oder Schule eintragen."; return; }
+        try { await apply(c); } catch (e) { $("bc-error").textContent = e.message; }
+      };
+      if ($("bc-del")) $("bc-del").onclick = async () => { try { await apply(null); } catch (e) { $("bc-error").textContent = e.message; } };
+      d.showModal();
+    });
+  }
 
   // Verzichten mit Grund: Frist überschritten, Kulanz, Gutschein oder eigener Text
   const WAIVE_REASONS = ["Zahlungsfrist nach Aufforderung überschritten", "Kulanz", "Gutschein", "Sonstiges"];

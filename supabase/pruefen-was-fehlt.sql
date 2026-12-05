@@ -11,6 +11,7 @@ with checks(datei, art, name) as (values
   ('update-beleg-gedruckt.sql', 'f', 'mark_invoices_printed'),
   ('update-beleg-korrektur.sql', 'f', 'correct_invoice_recipient'),
   ('update-rechnung-verzichtet.sql', 'f', 'waive_invoice'),
+  ('update-rechnungsempfaenger-schueler.sql', 'c', 'registrations.bill_company'),
   ('update-schreiben.sql', 't', 'mail_log'),
   ('update-ausweisnummer.sql', 'c', 'registrations.sehtest_id_no'),
   ('update-nur-sehtest.sql', 'c', 'registrations.sehtest_only'),
