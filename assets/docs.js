@@ -339,8 +339,25 @@
       : inv.status === "bezahlt"
       ? [`Der Rechnungsbetrag wurde bereits bezahlt. Es ist keine Zahlung mehr offen.`]
       : [`Bitte überweisen Sie den Rechnungsbetrag innerhalb von ${paymentDays || 14} Tagen (bis zum ${fmtDate(due)}).`];
-    // Bankverbindung und PayPal stehen in der Fußzeile
     pay.filter(Boolean).forEach(t => { page.drawText(t, { x: M, y: yy, size: 10.5, font: f.regular, color: rgb(C.ink) }); yy -= 16; });
+    // Noch offen: Bankverbindung gut sichtbar in einem Kasten – Empfänger (dein Name), IBAN, BIC, Verwendungszweck
+    const open = !via && inv.status === "offen" && inv.payment !== "bar";
+    if (open && issuer.iban) {
+      const iban = String(issuer.iban).replace(/\s+/g, "").replace(/(.{4})/g, "$1 ").trim();
+      const lines = [["Empfänger", issuer.accountHolder || issuer.owner || issuer.name || ""], ["IBAN", iban],
+        ...(issuer.bic ? [["BIC", issuer.bic]] : []), ...(issuer.bank ? [["Bank", issuer.bank]] : []),
+        ["Verwendungszweck", `Rechnung ${inv.number}`], ["Betrag", eur(inv.total)]];
+      const h = 30 + lines.length * 17, top = yy - 2;
+      page.drawRectangle({ x: M, y: top - h, width: A4[0] - 2 * M, height: h, color: rgb(C.soft), borderColor: rgb(C.aid), borderWidth: 1.5 });
+      page.drawText("BITTE ÜBERWEISEN AN", { x: M + 14, y: top - 18, size: 9, font: f.bold, color: rgb(C.aid) });
+      lines.forEach(([k, v], i) => {
+        const ly = top - 38 - i * 17, big = k === "IBAN" || k === "Empfänger";
+        page.drawText(k, { x: M + 14, y: ly, size: 9.5, font: f.regular, color: rgb(C.muted) });
+        page.drawText(String(v), { x: M + 130, y: ly, size: big ? 12 : 10.5, font: f.bold, color: rgb(C.ink) });
+      });
+      yy = top - h - 18;
+      if (issuer.paypal) { page.drawText(`Oder per PayPal an ${issuer.paypal}`, { x: M, y: yy, size: 10, font: f.regular, color: rgb(C.ink) }); yy -= 16; }
+    }
     page.drawText(KLEIN, { x: M, y: yy - 4, size: 8.5, font: f.regular, color: rgb(C.muted) });
     page.drawText("Herzlichen Dank für Ihr Vertrauen!", { x: M, y: yy - 34, size: 11, font: f.bold, color: rgb(C.aid) });
     if (f.sig) {
