@@ -21,6 +21,9 @@
   let settings = {}, fin = null, courses = [], regs = [];
   // Schüler mit offener Rechnung (Geld noch nicht da) oder „verzichtet“: zählen nicht als Einnahme
   let unpaidRegs = new Set();
+  // Freie Rechnungen/Quittungen ohne Schüler (z. B. AED-Einweisung, Gruppe, Ersatzbescheinigung): zählen automatisch, sobald bezahlt
+  let freeIncomes = [];
+  const otherAll = () => [...fin.other, ...freeIncomes];
   let year = new Date().getFullYear();
   const picked = new Set();
   const pickedTrips = new Set();
@@ -77,7 +80,7 @@
     const of = list => list.filter(x => String(x.date).slice(0, 4) === String(y));
     return sum(Object.values(fin.incomes).filter(x => String(x.date).slice(0, 4) === String(y)), x => x.amount)
       + sum(Object.values(fin.incomes).filter(x => String(x.date).slice(0, 4) === String(y)), x => x.fees || 0)
-      + sum(of(fin.aed), x => x.amount) + sum(of(fin.firm), x => x.amount) + sum(of(fin.fees), x => x.amount) + sum(of(fin.other), x => x.amount);
+      + sum(of(fin.aed), x => x.amount) + sum(of(fin.firm), x => x.amount) + sum(of(fin.fees), x => x.amount) + sum(of(otherAll()), x => x.amount);
   }
   function limitCard(totalIncome, totalOut) {
     const profit = round2(totalIncome - totalOut);
@@ -118,7 +121,7 @@
     const aed = fin.aed.filter(x => inYear(x.date));
     const firm = fin.firm.filter(x => inYear(x.date));
     const fees = fin.fees.filter(x => inYear(x.date));
-    const other = fin.other.filter(x => inYear(x.date));
+    const other = otherAll().filter(x => inYear(x.date));
     const expenses = fin.expenses.filter(x => inYear(x.date));
     const trips = fin.trips.filter(x => inYear(x.date)).sort((a, b) => a.date.localeCompare(b.date));
     const list = coursesOfYear();
@@ -260,7 +263,7 @@
           <label>Betrag<input name="amount" inputmode="decimal" required placeholder="0,00" value="${amount}"></label>
           <button class="btn btn-sm" type="submit">Hinzufügen</button>
         </form>
-        ${rows.length ? table(["Tag", "Bezeichnung", "Betrag", ""], monthGroups(rows, x => `<tr><td>${dateText(x.date)}</td><td>${esc(x.text)}</td><td class="fin-num">${eur(x.amount)}</td><td>${removeBtn(kind, x.id)}</td></tr>`, 4)) : ""}
+        ${rows.length ? table(["Tag", "Bezeichnung", "Betrag", ""], monthGroups(rows, x => `<tr><td>${dateText(x.date)}</td><td>${esc(x.text)}</td><td class="fin-num">${eur(x.amount)}</td><td>${x.auto ? '<span class="small muted">automatisch</span>' : removeBtn(kind, x.id)}</td></tr>`, 4)) : ""}
       </div>`;
   }
 
@@ -367,6 +370,9 @@
     [courses, regs] = await Promise.all([db.listCourses(), db.listAllRegistrations()]);
     try {
       const invs = [...await db.listInvoices(year), ...await db.listInvoices(year - 1).catch(() => [])];
+      freeIncomes = invs.filter(i => !i.registration_id && i.status === "bezahlt").map(i => ({
+        id: "inv-" + i.id, auto: true, date: String(i.paid_on || i.issued_on).slice(0, 10), amount: num(i.total),
+        text: `${i.type === "quittung" ? "Quittung" : "Rechnung"} ${i.number} – ${(i.recipient && ((i.recipient.company && i.recipient.company.name) || i.recipient.name)) || ""} (aus Rechnungen)` }));
       unpaidRegs = new Set(invs.filter(i => i.type === "rechnung" && (i.status === "offen" || i.status === "verzichtet") && i.registration_id
         && !String((i.items && i.items[0] && i.items[0].text) || "").startsWith("Ausfallgebühr")).map(i => i.registration_id));
     } catch (e) { unpaidRegs = new Set(); }
@@ -421,7 +427,7 @@
     const aed = fin.aed.filter(x => inYear(x.date));
     const firm = fin.firm.filter(x => inYear(x.date));
     const fees = fin.fees.filter(x => inYear(x.date));
-    const other = fin.other.filter(x => inYear(x.date));
+    const other = otherAll().filter(x => inYear(x.date));
     const expenses = fin.expenses.filter(x => inYear(x.date));
     const { rows, total } = monthlyResult(incomes, aed, firm, fees, other, expenses);
     heading("Ergebnis");

@@ -1738,7 +1738,15 @@
       if (!b) return;
       r.payment_method = r.payment_method === b.dataset.sdpay ? null : b.dataset.sdpay;
       payMark(); stRender();
-      try { await db.updateRegistration(r.id, { payment_method: r.payment_method }); } catch (err) { $("sd-error").textContent = err.message; }
+      try {
+        // wie im Kurstag: PayPal/Überweisung → auf die Teilnehmerliste, PayPal privat → nicht
+        const patch = { payment_method: r.payment_method };
+        if (r.payment_method === "paypal" || r.payment_method === "ueberweisung") patch.on_list = true;
+        if (r.payment_method === OWN) patch.on_list = false;
+        await db.updateRegistration(r.id, patch);
+        Object.assign(r, patch);
+        autoBill({ ...r });
+      } catch (err) { $("sd-error").textContent = err.message; }
     };
     $("sd-idinfo").innerHTML = "";
     $("sd-birth").innerHTML = r.birth_date ? `geb. <strong>${birthText(r.birth_date)}</strong>` : '<span style="color:var(--danger)">Geburtsdatum fehlt – Ausweis fotografieren oder in der Teilnehmerliste eintragen</span>';
@@ -1957,6 +1965,23 @@
     const b = ev.target.closest("[data-sum-print]");
     if (b) printSummary(b.dataset.sumPrint).catch(e => showError(e.message));
   });
+  // Auf der Teilnehmerliste + Zahlart gewählt → sofort der passende Beleg mit fortlaufender Nummer:
+  // bar → Quittung, PayPal/Überweisung → Rechnung (PayPal gleich bezahlt, Überweisung offen bis das Geld da ist).
+  async function autoBill(r) {
+    try {
+      if (!r.on_list || !r.payment_method || r.payment_method === OWN || r.status === "storniert" || r.status === "nicht_erschienen") return;
+      const c = attById[r.course_id] || courses.find(x => x.id === r.course_id);
+      if (!c) return;
+      const ex = await db.invoicesForRegistrations([r.id]);
+      if (ex.some(i => i.registration_id === r.id && i.status !== "storniert" && !String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr"))) return;
+      await ensurePdf();
+      const type = r.payment_method === "bar" ? "quittung" : "rechnung";
+      const [inv] = await billsFor(type, [r], c, false, true);
+      if (!inv || inv.draft) return;
+      if (r.payment_method === "paypal" && inv.status === "offen") await db.setInvoiceStatus(inv.id, "bezahlt");
+      await db.markInvoicesPrinted([inv.id]);
+    } catch (e) { /* Beleg lässt sich auch später über „📄 Quittung/Rechnung“ erstellen */ }
+  }
   async function payClick(ev, r) {
     const pkg = ev.target.closest("[data-pkg]");
     if (pkg) { if (r.package !== pkg.dataset.pkg) await db.updateRegistration(r.id, { package: pkg.dataset.pkg }); return true; }
@@ -1967,10 +1992,11 @@
       if (method === "paypal" || method === "ueberweisung") patch.on_list = true;   // nachweisbar → automatisch auf die Teilnehmerliste
       if (method === OWN) patch.on_list = false;                                     // PayPal privat → nicht auf die Liste
       await db.updateRegistration(r.id, patch);
+      await autoBill({ ...r, ...patch });
       return true;
     }
     const box = ev.target.closest("[data-onlist]");
-    if (box) { await db.updateRegistration(r.id, { on_list: box.checked }); return true; }
+    if (box) { await db.updateRegistration(r.id, { on_list: box.checked }); await autoBill({ ...r, on_list: box.checked }); return true; }
     return false;
   }
   const sehtestQuick = r => payRow(r) + `<div class="att-btns st-quick"><button class="btn btn-sm" type="button" data-st-run>${stRunLabel(r)}</button>${sehtestState(r) ? `<span class="small">Sehtest: <strong>${sehtestState(r)}</strong></span>${issuedTag(r)}${issuedBtn(r)}` : ""}<button class="btn btn-sm btn-ghost" type="button" data-st-print>Protokoll</button>${r.sehtest_nr ? '<button class="btn btn-sm btn-ghost" type="button" data-st-again>Neuer Sehtest (neue Nr.)</button>' : ""}</div>`;
