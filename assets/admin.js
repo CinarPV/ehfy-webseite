@@ -4140,11 +4140,41 @@
   $("inv-print-bills").onclick = () => printMonth("rechnung", "Rechnungen");
   $("inv-print-receipts").onclick = () => printMonth("quittung", "Quittungen");
 
+  // Schüler auf der Teilnehmerliste (bar, PayPal, Überweisung), die noch keinen Beleg haben – z. B. von vor dem Automatismus.
+  // Nach deinem OK bekommen sie ihn nachträglich, fortlaufend nach Kursdatum.
+  async function missingBills() {
+    const y = $("inv-year").value;
+    if (!courses.length) await loadCourses().catch(() => {});
+    const cOf = r => courses.find(c => c.id === r.course_id);
+    const cand = [...invRegs.values()].filter(r => r.on_list && ["bar", "paypal", "ueberweisung"].includes(r.payment_method)
+      && r.status !== "storniert" && r.status !== "nicht_erschienen" && cOf(r) && String(dayOf(cOf(r).starts_at)).slice(0, 4) === y);
+    if (!cand.length) return [];
+    const ex = await db.invoicesForRegistrations(cand.map(r => r.id));
+    return cand.filter(r => !ex.some(i => i.registration_id === r.id && i.status !== "storniert" && !String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr")))
+      .sort((a, b) => cOf(a).starts_at.localeCompare(cOf(b).starts_at) || `${a.last_name} ${a.first_name}`.localeCompare(`${b.last_name} ${b.first_name}`, "de"));
+  }
+  async function showMissingBills() {
+    const list = await missingBills();
+    const cOf = r => courses.find(c => c.id === r.course_id);
+    $("inv-missing").innerHTML = list.length ? `<div class="card" style="margin:0 0 14px;border-color:var(--danger)">
+      <strong>${list.length} ${list.length === 1 ? "Schüler steht" : "Schüler stehen"} auf der Teilnehmerliste, aber ohne Beleg</strong>
+      <p class="small muted" style="margin:4px 0 8px">Bar → Quittung, PayPal → Rechnung (bezahlt), Überweisung → Rechnung (offen). Nummern fortlaufend nach Kursdatum.</p>
+      <details><summary class="small">Wer? (${list.length})</summary><ul class="small" style="margin:6px 0">${list.map(r => `<li>${esc(r.last_name)}, ${esc(r.first_name)} · Kurs ${shortDay(cOf(r).starts_at)} · ${esc(payLabel(r.payment_method))}</li>`).join("")}</ul></details>
+      <div class="btn-row" style="margin-top:8px"><button class="btn" type="button" id="inv-missing-go">Jetzt ${list.length} ${list.length === 1 ? "Beleg" : "Belege"} erstellen</button></div></div>` : "";
+    const go = $("inv-missing-go");
+    if (go) go.onclick = async () => {
+      if (!confirm(`${list.length} ${list.length === 1 ? "Beleg" : "Belege"} mit fortlaufender Nummer erstellen?`)) return;
+      go.disabled = true;
+      for (let n = 0; n < list.length; n++) { go.textContent = `Erstelle ${n + 1} von ${list.length} …`; await autoBill(list[n]); }
+      await loadInvoices();
+    };
+  }
   async function loadInvoices() {
     try {
       invoices = await db.listInvoices(Number($("inv-year").value));
       invRegs = new Map((await db.listAllRegistrations()).map(r => [r.id, r]));
     } catch (e) { alert(e.message); return; }
+    showMissingBills().catch(() => {});
     const valid = invoices.filter(i => i.status !== "storniert" && i.status !== "verzichtet" && issued(i));
     const open = valid.filter(i => i.status === "offen");
     const sum = list => list.reduce((s, i) => s + Number(i.total), 0);
