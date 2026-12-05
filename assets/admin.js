@@ -4044,7 +4044,7 @@
     .map(y => `<option value="${y}" ${y === thisYear ? "selected" : ""}>${y}</option>`).join("");
   $("inv-year").onchange = () => { invMonth = ""; loadInvoices(); };
   const INV_MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
-  let invMonth = String(new Date().getMonth() + 1).padStart(2, "0");
+  let invMonth = ""; // Standard: ganzes Jahr, nach Monaten gegliedert
   const inMonth = i => !invMonth || i.issued_on.slice(5, 7) === invMonth;
   $("inv-month").onchange = () => { invMonth = $("inv-month").value; renderInvoiceRows(); };
   $("inv-search").addEventListener("input", () => renderInvoiceRows());
@@ -4131,7 +4131,7 @@
   function renderInvoiceRows() {
     const counts = {};
     const notIssued = invoices.filter(i => i.status !== "storniert" && !issued(i));
-    const live = invoices.filter(i => i.status !== "storniert" && issued(i)), cancelled = invoices.filter(i => i.status === "storniert");
+    const live = invoices.filter(i => i.status !== "storniert"), cancelled = invoices.filter(i => i.status === "storniert");
     for (const i of live) counts[i.issued_on.slice(5, 7)] = (counts[i.issued_on.slice(5, 7)] || 0) + 1;
     $("inv-month").innerHTML = `<option value="">Ganzes Jahr (${live.length})</option>` + INV_MONTHS.map((m, n) => {
       const key = String(n + 1).padStart(2, "0");
@@ -4140,8 +4140,8 @@
     // Suche (Nummer, Name, Betrieb, E-Mail): sucht im ganzen geladenen Jahr, auch Stornierte
     const words = ($("inv-search").value || "").toLowerCase().split(/\s+/).filter(Boolean);
     const hay = i => { const rc = i.recipient || {}, co = rc.company || {}; return [i.number, rc.name, rc.email, co.name, co.email, i.sent_to, ...(rc.history || []).map(h => h.name)].join(" ").toLowerCase(); };
-    const shown = words.length ? invoices.filter(i => issued(i) && words.every(w => hay(i).includes(w))) : live.filter(inMonth);
-    const hidden = notIssued.filter(i => !words.length || words.every(w => hay(i).includes(w)));
+    const shown = words.length ? invoices.filter(i => words.every(w => hay(i).includes(w))) : live.filter(inMonth);
+    const hidden = []; // alle Belege stehen in der Liste; nicht ausgegebene sind dort gekennzeichnet
     $("inv-hidden").innerHTML = hidden.length ? `<details class="card" style="margin-top:16px"><summary><strong>Nicht gesendet und nicht gedruckt (${hidden.length})</strong> <span class="small muted">– stehen nicht in der Liste und zählen nirgends mit</span></summary>
       <p class="small muted">Belege, die irgendwann angelegt, aber nie per E-Mail verschickt oder als gedruckt vermerkt wurden. Hast du einen davon doch ausgedruckt und abgegeben, tippe auf „Wurde gedruckt“.</p>
       <div class="table-wrap"><table><thead><tr><th>Nr.</th><th>Datum</th><th>Art</th><th>Empfänger</th><th>Betrag</th><th></th></tr></thead><tbody>
@@ -4177,10 +4177,10 @@
         <td>${i.type === "quittung" ? "Quittung" : "Rechnung"}</td>
         <td>${esc(billName(i))}${forOffice(i) ? "" : '<br><span class="small muted">nicht auf der Teilnehmerliste – nicht im Download</span>'}${i.registration_id ? "" : `<br><button class="btn btn-sm" data-inv="link" data-id="${i.id}">Schüler zuordnen</button>`}</td>
         <td><strong>${eur(i.total)}</strong></td>
-        <td>${INV_STATUS[i.status]}${i.sent_at ? `<br><span class="mail-badge" title="${esc(i.sent_to || "")}">✉ gesendet ${new Date(i.sent_at).toLocaleDateString("de-DE")}</span>` : ""}${i.printed_at ? `<br><span class="small muted">🖨 gedruckt ${new Date(i.printed_at).toLocaleDateString("de-DE")}</span>` : ""}${i.status === "verzichtet" && i.waive_note ? `<br><span class="small muted">Grund: ${esc(i.waive_note)}</span>` : ""}</td>
+        <td>${INV_STATUS[i.status]}${i.sent_at ? `<br><span class="mail-badge" title="${esc(i.sent_to || "")}">✉ gesendet ${new Date(i.sent_at).toLocaleDateString("de-DE")}</span>` : ""}${i.printed_at ? `<br><span class="small muted">🖨 gedruckt ${new Date(i.printed_at).toLocaleDateString("de-DE")}</span>` : ""}${!issued(i) && i.status !== "storniert" ? `<br><span class="small muted">noch nicht gesendet/gedruckt vermerkt</span> <button class="btn btn-sm btn-ghost" data-inv="printed" data-id="${i.id}">🖨 wurde gedruckt</button>` : ""}${i.status === "verzichtet" && i.waive_note ? `<br><span class="small muted">Grund: ${esc(i.waive_note)}</span>` : ""}</td>
         <td><div class="btn-row">
-          <button class="btn btn-sm btn-outline" data-inv="pdf" data-id="${i.id}">PDF</button>
-          ${i.status !== "storniert" && !i.draft ? `<button class="btn btn-sm btn-outline" data-inv="mail" data-id="${i.id}">E-Mail</button><button class="btn btn-sm btn-outline" data-inv="edit" data-id="${i.id}">✎ Korrigieren</button>` : ""}
+          <button class="btn btn-sm btn-outline" data-inv="pdf" data-id="${i.id}">👁 Ansehen</button>
+          ${i.status !== "storniert" && !i.draft ? `<button class="btn btn-sm btn-outline" data-inv="mail" data-id="${i.id}">✉ ${i.sent_at ? "Erneut senden" : "Per E-Mail senden"}</button><button class="btn btn-sm btn-outline" data-inv="edit" data-id="${i.id}">✎ Ändern</button>` : ""}
           ${i.status === "offen" ? `<button class="btn btn-sm btn-outline" data-inv="paid" data-id="${i.id}">✓ bezahlt</button>${i.type === "rechnung" ? `<button class="btn btn-sm btn-outline" data-inv="waive" data-id="${i.id}" title="Nicht bezahlt – du verzichtest darauf">Verzichten</button>` : ""}` : ""}
           ${i.status === "bezahlt" || i.status === "verzichtet" ? `<button class="btn btn-sm btn-ghost" data-inv="reopen" data-id="${i.id}" title="Doch noch nicht bezahlt">↺ wieder offen</button>` : ""}
           ${i.status !== "storniert" ? `<button class="btn btn-sm btn-outline" data-inv="cancel" data-id="${i.id}" title="Stornieren">✕</button>` : ""}
@@ -4260,6 +4260,7 @@
       }
       if (b.dataset.inv === "mail") await sendBill(inv);
       if (b.dataset.inv === "edit") await correctBill(inv);
+      if (b.dataset.inv === "printed") { await db.markInvoicesPrinted([inv.id]); await loadInvoices(); }
       if (b.dataset.inv === "printed") { await db.markInvoicesPrinted([inv.id]); await loadInvoices(); }
       if (b.dataset.inv === "link") { await linkInvoiceAsk(inv); await loadInvoices(); }
       if (b.dataset.inv === "paid") { await db.setInvoiceStatus(inv.id, "bezahlt"); await loadInvoices(); }
