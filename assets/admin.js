@@ -3937,7 +3937,9 @@
       });
     // Quittung/Rechnung: Fehlt noch ein Beleg, erst Vorschau – Nummern werden nur über den Knopf fest vergeben
     if (type) {
-      const missing = people.filter(r => !has(r) && (single || billable(r, type))).length;
+      // Auf der Teilnehmerliste (Quittung: bar bezahlt): Beleg steht direkt zur Verfügung.
+      // Nur wer NICHT auf der Liste steht, bekommt erst die Vorschau und den Knopf „erstellen“.
+      const missing = single ? 1 : 0;
       if (missing) {
         if (win && !win.closed) win.close();
         const label = type === "rechnung" ? "Rechnung" : "Quittung";
@@ -3961,6 +3963,7 @@
     const L = t === "quittung" ? "Quittung" : "Rechnung";
     const h = (invs || []).find(i => i.registration_id === r.id && i.type === t && i.status !== "storniert" && !i.draft);
     return h ? `<button class="btn btn-sm btn-ghost" type="button" data-bill="make" data-bill-type="${t}">📄 ${L} ${esc(h.number)} öffnen</button><button class="btn btn-sm btn-ghost" type="button" data-bill="edit" data-bill-id="${h.id}" title="${L} korrigieren">✎</button>`
+      : billable(r, t) ? `<button class="btn btn-sm" type="button" data-bill="make" data-bill-type="${t}">📄 ${L}</button>`
       : `<button class="btn btn-sm btn-ghost" type="button" data-bill="preview" data-bill-type="${t}">${L}-Vorschau</button><button class="btn btn-sm" type="button" data-bill="make" data-bill-type="${t}">${L} erstellen</button>`;
   }).join("");
   async function billAction(mode, type, r, course, done) {
@@ -4436,6 +4439,8 @@
           ...(ivPick ? { birth_date: ivPick.birth_date || null, manual: true } : {}) }
       });
       idlg.close();
+      // Freie Rechnung (z. B. AED-Einweisung, Gruppe): zählt bei den Rechnungen, kommt auf keine Teilnehmerliste
+      await db.markInvoicesPrinted([inv.id]).catch(() => {});
       $("inv-year").value = String(inv.year);
       await loadInvoices();
       await invoicePdf(inv, win);
