@@ -10,6 +10,7 @@ with checks(datei, art, name) as (values
   ('update-rechnung-betrieb.sql', 'f', 'set_invoice_recipient'),
   ('update-beleg-gedruckt.sql', 'f', 'mark_invoices_printed'),
   ('update-beleg-korrektur.sql', 'f', 'correct_invoice_recipient'),
+  ('update-rechnung-verzichtet.sql', 'k', 'verzichtet'),
   ('update-schreiben.sql', 't', 'mail_log'),
   ('update-ausweisnummer.sql', 'c', 'registrations.sehtest_id_no'),
   ('update-nur-sehtest.sql', 'c', 'registrations.sehtest_only'),
@@ -26,6 +27,6 @@ select case when
   (art = 'f' and exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = name))
   or (art = 't' and to_regclass('public.' || name) is not null)
   or (art = 'c' and exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = split_part(name, '.', 1) and column_name = split_part(name, '.', 2)))
-  or (art = 'k' and exists (select 1 from pg_constraint where conname = 'registrations_payment_method_check' and pg_get_constraintdef(oid) like '%' || name || '%'))
+  or (art = 'k' and exists (select 1 from pg_constraint where conname in ('registrations_payment_method_check', 'invoices_status_check') and pg_get_constraintdef(oid) like '%' || name || '%'))
   then '✓ erledigt' else '✗ FEHLT' end as stand, datei
 from checks order by stand desc, datei;

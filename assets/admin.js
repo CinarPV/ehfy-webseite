@@ -1261,7 +1261,7 @@
       const unchecked = list.filter(r => r.status === "angemeldet").length;
       const st = here.filter(r => isST(r) && !r.sehtest_void_at);
       const stOpen = st.filter(r => r.sehtest_passed == null).length, certOpen = st.filter(r => r.sehtest_passed === true && r.sehtest_nr && !r.sehtest_issued_at).length;
-      const unpaid = here.filter(r => !r.payment_method).length;
+      const unpaid = here.filter(r => !isPaid(r) && billState(r) !== "verzichtet").length;
       const tile = (n, label, tab, bad) => `<button class="day-tile ${bad && n ? "bad" : n ? "" : "ok"}" type="button" data-day-tab="${tab}" data-day-course="${c.id}"><b>${n}</b><span>${label}</span></button>`;
       return `<p class="start-big">${esc(c.location)} · ${fmtRange(c.starts_at, c.ends_at)}</p>
         <div class="day-tiles">
@@ -1874,7 +1874,14 @@
       <button class="btn btn-sm btn-ghost att-btn ${r.package !== "komplett" ? "on-yes" : ""}" type="button" data-pkg="kurs" aria-pressed="${r.package !== "komplett"}">Ohne Sehtest</button>
       <button class="btn btn-sm btn-ghost att-btn ${r.package === "komplett" ? "on-yes" : ""}" type="button" data-pkg="komplett" aria-pressed="${r.package === "komplett"}">👁 Mit Sehtest</button></div>`;
   const payRow = r => pkgRow(r) + payOnly(r);
-  const payOnly = r => `<div class="att-btns pay-row">${r.payment_method ? '<span class="pay-tag paid">✓ Bezahlt</span>' : '<span class="pay-tag unpaid">Nicht bezahlt</span>'}${PAY_KINDS.map(([k, l]) =>
+  // Rechnung (Kursgebühr) noch offen oder darauf verzichtet? Dann gilt der Schüler als nicht bezahlt.
+  const billState = (r, invs) => {
+    const b = (invs || attInvs || []).find(i => i.registration_id === r.id && i.type === "rechnung" && i.status !== "storniert" && !String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr"));
+    return b && (b.status === "offen" || b.status === "verzichtet") ? b.status : null;
+  };
+  const isPaid = (r, invs) => !!r.payment_method && !billState(r, invs);
+  const unpaidTag = (r, invs, cls = "pay-tag unpaid") => { const s = billState(r, invs); return `<span class="${cls}">${s === "offen" ? "Rechnung offen" : s === "verzichtet" ? "verzichtet (nicht bezahlt)" : "Nicht bezahlt"}</span>`; };
+  const payOnly = r => `<div class="att-btns pay-row">${isPaid(r) ? '<span class="pay-tag paid">✓ Bezahlt</span>' : unpaidTag(r)}${PAY_KINDS.map(([k, l]) =>
       `<button class="btn btn-sm btn-ghost att-btn ${r.payment_method === k ? "on-paid" : ""}" type="button" data-pay="${k}" aria-pressed="${r.payment_method === k}">${l}</button>`).join("")}
     <label class="small onlist"><input type="checkbox" data-onlist ${r.on_list ? "checked" : ""}> Auf Teilnehmerliste</label></div>`;
   // ---------- Kurs-Abrechnung (ganz unten bei jedem Kurs): mit/ohne Sehtest, Geld je Zahlart, gesamt ----------
@@ -1887,7 +1894,7 @@
     if (!people.length) return `<div class="course-sum"><p class="small muted" style="margin:0">Noch niemand auf der Teilnehmerliste – Berechnung erscheint, sobald du „Auf Teilnehmerliste“ ankreuzt.</p></div>`;
     const withST = people.filter(r => r.package === "komplett").length;
     const sums = { bar: 0, paypal: 0, ueberweisung: 0, paypal_privat: 0 }; let open = 0, openN = 0;
-    people.forEach(r => { if (sums[r.payment_method] != null) sums[r.payment_method] += priceOf(r); else { open += priceOf(r); openN++; } });
+    people.forEach(r => { const bs = billState(r); if (bs === "verzichtet") return; if (!bs && sums[r.payment_method] != null) sums[r.payment_method] += priceOf(r); else { open += priceOf(r); openN++; } });
     const paid = sums.bar + sums.paypal + sums.ueberweisung;
     const cell = (k, v, strong) => `<div class="sum-cell${strong ? " strong" : ""}"><span>${k}</span><b>${v}</b></div>`;
     return `<div class="course-sum">
@@ -1906,7 +1913,7 @@
     // PayPal privat ist privat: kommt auf keinen Ausdruck
     const people = all.filter(listed).sort(byName);
     const sums = { bar: 0, paypal: 0, ueberweisung: 0, paypal_privat: 0 }; let open = 0;
-    people.forEach(r => { if (sums[r.payment_method] != null) sums[r.payment_method] += priceOf(r); else open += priceOf(r); });
+    people.forEach(r => { const bs = billState(r); if (bs === "verzichtet") return; if (!bs && sums[r.payment_method] != null) sums[r.payment_method] += priceOf(r); else open += priceOf(r); });
     const paid = sums.bar + sums.paypal + sums.ueberweisung, withST = people.filter(r => r.package === "komplett").length;
     const pay = Object.fromEntries(PAY_KINDS);
     const html = `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Abrechnung ${dayOf(c.starts_at)}</title>
@@ -2064,11 +2071,11 @@
         continue;
       }
       if (!listed(r)) continue; // nur Schüler auf der Teilnehmerliste
-      const price = priceOf(r), paid = !!r.payment_method;
-      if (onlyOpen && paid) continue;
-      if (r.payment_method === OWN) own += price; else if (paid) { sum += price; nPaid++; } else { sumOpen += price; nOpen++; }
-      const info = [paid ? payLabel(r.payment_method) : "noch keine Zahlart", withSehtestText(r), r.on_list ? "auf Teilnehmerliste" : ""].filter(Boolean).map(esc).join(" · ");
-      rows += card(r, price, paid, paid ? "✓ bezahlt" : "nicht bezahlt", info, docText(r));
+      const price = priceOf(r), bs = billState(r, invs), paid = isPaid(r, invs);
+      if (onlyOpen && (paid || bs === "verzichtet")) continue;
+      if (r.payment_method === OWN) own += price; else if (paid) { sum += price; nPaid++; } else if (bs !== "verzichtet") { sumOpen += price; nOpen++; }
+      const info = [r.payment_method ? payLabel(r.payment_method) : "noch keine Zahlart", withSehtestText(r), r.on_list ? "auf Teilnehmerliste" : ""].filter(Boolean).map(esc).join(" · ");
+      rows += card(r, price, paid, paid ? "✓ bezahlt" : bs === "offen" ? "Rechnung offen" : bs === "verzichtet" ? "verzichtet" : "nicht bezahlt", info, docText(r));
     }
     const tile = (label, value, cls = "") => `<div class="pay-tile ${cls}"><span>${label}</span><b>${value}</b></div>`;
     $("pay-list").innerHTML = `<div class="pay-tiles">${tile(`Bezahlt (${nPaid})`, eur(sum), "ok")}${tile(`Offen (${nOpen})`, eur(sumOpen), sumOpen ? "no" : "")}</div><p class="small muted" style="margin:-6px 0 10px">Nur Schüler mit Haken „Auf Teilnehmerliste“.</p>
@@ -2084,7 +2091,7 @@
   const attMoreOpen = new Set();
   function attChips(r) {
     const chips = [];
-    chips.push(r.payment_method ? `<span class="chip ok">✓ ${esc(payLabel(r.payment_method))}</span>` : '<span class="chip no">Nicht bezahlt</span>');
+    chips.push(isPaid(r) ? `<span class="chip ok">✓ ${esc(payLabel(r.payment_method))}</span>` : unpaidTag(r, null, "chip no"));
     if (r.sehtest_void_at) chips.push('<span class="chip">Sehtest: Ausschuss</span>');
     else if (r.sehtest_passed === true) chips.push(`<span class="chip ok">👁 bestanden${r.sehtest_nr ? " · " + esc(r.sehtest_nr) : ""}</span>`);
     else if (r.sehtest_passed === false) chips.push(`<span class="chip no">👁 nicht bestanden</span>`);
@@ -2177,7 +2184,7 @@
       ? `<button class="chip-btn ${r.sehtest_issued_at ? "on" : ""}" type="button" data-st-issued aria-pressed="${!!r.sehtest_issued_at}">📄 ${r.sehtest_issued_at ? "Sehtest-Bescheinigung geschrieben ✓" : "Sehtest-Bescheinigung schreiben ›"}</button>` : "";
     return `<div class="att-row" data-att="${r.id}">
       <button class="st-pick" type="button" data-st-run>${nameBlock(r, `${r.sehtest_id_no ? ` · Ausweis-Nr. ${esc(r.sehtest_id_no)}` : ' · <span style="color:var(--danger)">Ausweis-Nr. fehlt</span>'}`)}<span class="st-pick-go">${r.sehtest_passed != null ? "Öffnen ›" : "Sehtest ›"}</span></button>
-      <div class="att-chips">${state}${r.payment_method ? `<span class="chip ok">✓ ${esc(payLabel(r.payment_method))}</span>` : '<span class="chip no">nicht bezahlt</span>'}${cert}
+      <div class="att-chips">${state}${isPaid(r) ? `<span class="chip ok">✓ ${esc(payLabel(r.payment_method))}</span>` : unpaidTag(r, null, "chip no")}${cert}
         <button class="btn btn-sm btn-ghost" type="button" data-st-print>Protokoll</button>
         ${r.sehtest_nr && !r.sehtest_void_at ? '<button class="btn btn-sm btn-ghost" type="button" data-st-again>Neuer Sehtest</button><button class="btn btn-sm btn-ghost" type="button" data-st-void style="color:var(--danger)">Ausschuss</button>' : ""}</div>
     </div>`;
@@ -3823,9 +3830,7 @@
   // Beleg für einen Schüler zum Senden: steht er nicht auf der Teilnehmerliste, erst fragen
   async function billsForOne(type, r, course) {
     if (r.payment_method === OWN) throw new Error("Bei „PayPal privat“ wird keine Rechnung und keine Quittung erstellt.");
-    const label = type === "rechnung" ? "Rechnung" : "Quittung";
-    const has = (await db.invoicesForRegistrations([r.id])).some(i => i.registration_id === r.id && i.type === type);
-    if (!has && !billable(r, type) && !confirm(`${r.first_name} ${r.last_name} steht nicht auf der Teilnehmerliste.\n\n${label} trotzdem erstellen? Dabei wird eine feste Nummer vergeben.`)) return [];
+    // Wer ausdrücklich eine Rechnung/Quittung bekommt, kommt automatisch auf die Teilnehmerliste (siehe billsFor)
     return billsFor(type, [r], course, false, true);
   }
   // Wer bekommt automatisch einen Beleg mit fester Nummer? Nur wer auf der Teilnehmerliste steht
@@ -3856,6 +3861,8 @@
         inv = preview
           ? { ...data, preview: true, number: "Vorschau", total: data.items.reduce((n, i) => n + i.qty * i.price, 0) }
           : await db.createInvoice(data);
+        // Beleg erstellt = Schüler gehört auf die Teilnehmerliste (zählt dann auch bei den Einnahmen)
+        if (!preview && !r.on_list) { r.on_list = true; await db.updateRegistration(r.id, { on_list: true }).catch(() => {}); }
       }
       // Ältere Belege kennen das Geburtsdatum noch nicht
       out.push({ ...inv, recipient: { ...inv.recipient, birth_date: inv.recipient.birth_date || r.birth_date || null } });
@@ -3937,7 +3944,7 @@
         const many = missing > 1 ? `${missing} ${label}en` : label;
         const skipped = single ? 0 : people.filter(r => !has(r) && !billable(r, type) && r.payment_method !== OWN).length;
         pdfDialog(await build(true, single), name.replace(".pdf", "_Vorschau.pdf"), null, {
-          label: single ? `🖨 ${label} drucken (nicht auf der Teilnehmerliste – Nummer wird jetzt vergeben)` : `🖨 ${many} drucken (Nummer wird jetzt vergeben)`,
+          label: single ? `🖨 ${label} erstellen (Nummer wird vergeben, kommt auf die Teilnehmerliste)` : `🖨 ${many} drucken (Nummer wird jetzt vergeben)`,
           run: async () => { const bytes = await build(false, single); await markPrinted(type, people); pdfDialog(bytes, name); }
         });
         $("pd-title").textContent = `${label}-Vorschau – noch keine Nummer`;
@@ -3963,7 +3970,7 @@
       const b = await docBytes(type, [r], course, false, true, true);
       if (!b) throw new Error(`Für ${r.first_name} ${r.last_name} gibt es keine ${L}.`);
       pdfDialog(b, `${L}_Vorschau_${r.last_name}_${r.first_name}.pdf`, null, {
-        label: `🖨 ${L} erstellen (Nummer wird jetzt vergeben)`, run: () => billAction("make", type, r, course, done) });
+        label: `🖨 ${L} erstellen (Nummer wird vergeben${r.on_list ? "" : ", kommt auf die Teilnehmerliste"})`, run: () => billAction("make", type, r, course, done) });
       $("pd-title").textContent = `${L}-Vorschau – noch keine Nummer`;
       return;
     }
@@ -4019,6 +4026,7 @@
 
   // ---------- Rechnungen ----------
   const INV_STATUS = {
+    verzichtet: '<span class="pill pill-muted" title="Nicht bezahlt, Forderung ausgebucht – zählt nicht als Einnahme">verzichtet</span>',
     offen: '<span class="pill pill-warn">offen</span>',
     bezahlt: '<span class="pill">bezahlt</span>',
     storniert: '<span class="pill pill-muted">storniert</span>'
@@ -4108,7 +4116,7 @@
       invoices = await db.listInvoices(Number($("inv-year").value));
       invRegs = new Map((await db.listAllRegistrations()).map(r => [r.id, r]));
     } catch (e) { alert(e.message); return; }
-    const valid = invoices.filter(i => i.status !== "storniert" && issued(i));
+    const valid = invoices.filter(i => i.status !== "storniert" && i.status !== "verzichtet" && issued(i));
     const open = valid.filter(i => i.status === "offen");
     const sum = list => list.reduce((s, i) => s + Number(i.total), 0);
     $("inv-stats").innerHTML = `
@@ -4173,7 +4181,8 @@
         <td><div class="btn-row">
           <button class="btn btn-sm btn-outline" data-inv="pdf" data-id="${i.id}">PDF</button>
           ${i.status !== "storniert" && !i.draft ? `<button class="btn btn-sm btn-outline" data-inv="mail" data-id="${i.id}">E-Mail</button><button class="btn btn-sm btn-outline" data-inv="edit" data-id="${i.id}">✎ Korrigieren</button>` : ""}
-          ${i.status === "offen" ? `<button class="btn btn-sm btn-outline" data-inv="paid" data-id="${i.id}">bezahlt</button>` : ""}
+          ${i.status === "offen" ? `<button class="btn btn-sm btn-outline" data-inv="paid" data-id="${i.id}">✓ bezahlt</button>${i.type === "rechnung" ? `<button class="btn btn-sm btn-outline" data-inv="waive" data-id="${i.id}" title="Nicht bezahlt – du verzichtest darauf">Verzichten</button>` : ""}` : ""}
+          ${i.status === "bezahlt" || i.status === "verzichtet" ? `<button class="btn btn-sm btn-ghost" data-inv="reopen" data-id="${i.id}" title="Doch noch nicht bezahlt">↺ wieder offen</button>` : ""}
           ${i.status !== "storniert" ? `<button class="btn btn-sm btn-outline" data-inv="cancel" data-id="${i.id}" title="Stornieren">✕</button>` : ""}
         </div></td>
       </tr>`; }).join("") : '<tr><td colspan="7" class="muted">Für diese Auswahl gibt es keine Rechnungen oder Quittungen.</td></tr>';
@@ -4254,6 +4263,8 @@
       if (b.dataset.inv === "printed") { await db.markInvoicesPrinted([inv.id]); await loadInvoices(); }
       if (b.dataset.inv === "link") { await linkInvoiceAsk(inv); await loadInvoices(); }
       if (b.dataset.inv === "paid") { await db.setInvoiceStatus(inv.id, "bezahlt"); await loadInvoices(); }
+      if (b.dataset.inv === "reopen" && confirm(`${inv.number} wieder auf „offen“ setzen (noch nicht bezahlt)?`)) { await db.setInvoiceStatus(inv.id, "offen"); await loadInvoices(); }
+      if (b.dataset.inv === "waive" && confirm(`Auf die Zahlung von ${inv.number} (${billName(inv)}, ${eur(inv.total)}) verzichten?\n\nDie Rechnung bleibt mit ihrer Nummer erhalten, wird als „verzichtet“ vermerkt und zählt nicht als Einnahme. Später wieder auf „offen“ setzbar.`)) { await db.setInvoiceStatus(inv.id, "verzichtet"); await loadInvoices(); }
       if (b.dataset.inv === "cancel" && confirm(`${inv.number} stornieren?\n\nDie Nummer bleibt erhalten und wird als storniert markiert.`)) {
         await db.setInvoiceStatus(inv.id, "storniert"); await loadInvoices();
       }

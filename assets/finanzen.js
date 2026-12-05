@@ -19,6 +19,8 @@
   const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `id-${Date.now()}-${Math.random()}`);
 
   let settings = {}, fin = null, courses = [], regs = [];
+  // Schüler mit offener Rechnung (Geld noch nicht da) oder „verzichtet“: zählen nicht als Einnahme
+  let unpaidRegs = new Set();
   let year = new Date().getFullYear();
   const picked = new Set();
   const pickedTrips = new Set();
@@ -40,7 +42,7 @@
   // Einnahmen eines Kurses = wer „Auf Teilnehmerliste“ angekreuzt ist (genau wie auf der ausgedruckten Liste).
   // Betrag: alter Preis aus der Notiz, sonst das gebuchte Paket, minus Gutschein.
   function attendance(course) {
-    const here = regs.filter(r => r.course_id === course.id && r.on_list && r.status !== "storniert" && r.payment_method !== "paypal_privat");
+    const here = regs.filter(r => r.course_id === course.id && r.on_list && r.status !== "storniert" && r.payment_method !== "paypal_privat" && !unpaidRegs.has(r.id));
     // Preis genau wie auf der Teilnehmerliste fürs Finanzamt: mit Sehtest (gebucht oder gemacht) oder ohne, minus Gutschein
     const price = r => {
       const st = r.package === "komplett" || (r.sehtest_passed != null && !r.sehtest_void_at);
@@ -363,6 +365,11 @@
     settings = await db.getSettings().catch(() => ({}));
     fin = { ...blank(), ...(settings.finance || {}) };
     [courses, regs] = await Promise.all([db.listCourses(), db.listAllRegistrations()]);
+    try {
+      const invs = [...await db.listInvoices(year), ...await db.listInvoices(year - 1).catch(() => [])];
+      unpaidRegs = new Set(invs.filter(i => i.type === "rechnung" && (i.status === "offen" || i.status === "verzichtet") && i.registration_id
+        && !String((i.items && i.items[0] && i.items[0].text) || "").startsWith("Ausfallgebühr")).map(i => i.registration_id));
+    } catch (e) { unpaidRegs = new Set(); }
     if (fin.since !== START) {
       const startKey = shiftDay(START, -1); // Vorbereitung am Vortag des ersten Kurses gehört dazu
       for (const [id, x] of Object.entries(fin.incomes)) if (String(x.date) < START) delete fin.incomes[id];
