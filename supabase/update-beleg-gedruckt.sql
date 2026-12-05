@@ -1,8 +1,8 @@
 -- Rechnungen/Quittungen: Vermerk „gedruckt“. Eine Nummer gibt es nur beim Drucken oder beim E-Mail-Versand;
 -- in der Verwaltung stehen unter „Rechnungen“ alle gedruckten und gesendeten Belege.
--- Ältere Belege gelten als gedruckt (Datum der Erstellung). Einmal ausführen (auch erneut möglich). Löscht nichts.
+-- Ältere Belege werden NICHT automatisch als gedruckt markiert: In der Liste stehen nur per E-Mail gesendete
+-- und ab jetzt gedruckte Belege. Alles andere steht eingeklappt darunter. Einmal ausführen (auch erneut möglich). Löscht nichts.
 alter table public.invoices add column if not exists printed_at timestamptz;
-update public.invoices set printed_at = created_at where printed_at is null and sent_at is null;
 
 create or replace function public.mark_invoices_printed(p_ids uuid[])
 returns void language plpgsql security definer set search_path = public as $$

@@ -4043,7 +4043,7 @@
   // Alle Belege des gewählten Monats als eine PDF, in Nummernfolge
   async function printMonth(type, label) {
     $("inv-print-error").textContent = "";
-    const list = invoices.filter(i => i.type === type && inMonth(i) && !i.draft && i.status !== "storniert" && forOffice(i)).sort((a, b) => a.seq - b.seq);
+    const list = invoices.filter(i => i.type === type && inMonth(i) && !i.draft && i.status !== "storniert" && issued(i) && forOffice(i)).sort((a, b) => a.seq - b.seq);
     if (!list.length) { $("inv-print-error").textContent = `Für diese Auswahl gibt es keine ${label}.`; return; }
     const win = openTab();
     try {
@@ -4108,7 +4108,7 @@
       invoices = await db.listInvoices(Number($("inv-year").value));
       invRegs = new Map((await db.listAllRegistrations()).map(r => [r.id, r]));
     } catch (e) { alert(e.message); return; }
-    const valid = invoices.filter(i => i.status !== "storniert");
+    const valid = invoices.filter(i => i.status !== "storniert" && issued(i));
     const open = valid.filter(i => i.status === "offen");
     const sum = list => list.reduce((s, i) => s + Number(i.total), 0);
     $("inv-stats").innerHTML = `
@@ -4118,9 +4118,12 @@
       <div class="stat"><b>${eur(sum(open))}</b><span>noch offen</span></div>`;
     renderInvoiceRows();
   }
+  // Ausgestellt = per E-Mail gesendet oder gedruckt. Nur diese stehen in der Liste; der Rest eingeklappt darunter.
+  const issued = i => !!(i.sent_at || i.printed_at || i.draft);
   function renderInvoiceRows() {
     const counts = {};
-    const live = invoices.filter(i => i.status !== "storniert"), cancelled = invoices.filter(i => i.status === "storniert");
+    const notIssued = invoices.filter(i => i.status !== "storniert" && !issued(i));
+    const live = invoices.filter(i => i.status !== "storniert" && issued(i)), cancelled = invoices.filter(i => i.status === "storniert");
     for (const i of live) counts[i.issued_on.slice(5, 7)] = (counts[i.issued_on.slice(5, 7)] || 0) + 1;
     $("inv-month").innerHTML = `<option value="">Ganzes Jahr (${live.length})</option>` + INV_MONTHS.map((m, n) => {
       const key = String(n + 1).padStart(2, "0");
@@ -4129,7 +4132,14 @@
     // Suche (Nummer, Name, Betrieb, E-Mail): sucht im ganzen geladenen Jahr, auch Stornierte
     const words = ($("inv-search").value || "").toLowerCase().split(/\s+/).filter(Boolean);
     const hay = i => { const rc = i.recipient || {}, co = rc.company || {}; return [i.number, rc.name, rc.email, co.name, co.email, i.sent_to, ...(rc.history || []).map(h => h.name)].join(" ").toLowerCase(); };
-    const shown = words.length ? invoices.filter(i => words.every(w => hay(i).includes(w))) : live.filter(inMonth);
+    const shown = words.length ? invoices.filter(i => issued(i) && words.every(w => hay(i).includes(w))) : live.filter(inMonth);
+    const hidden = notIssued.filter(i => !words.length || words.every(w => hay(i).includes(w)));
+    $("inv-hidden").innerHTML = hidden.length ? `<details class="card" style="margin-top:16px"><summary><strong>Nicht gesendet und nicht gedruckt (${hidden.length})</strong> <span class="small muted">– stehen nicht in der Liste und zählen nirgends mit</span></summary>
+      <p class="small muted">Belege, die irgendwann angelegt, aber nie per E-Mail verschickt oder als gedruckt vermerkt wurden. Hast du einen davon doch ausgedruckt und abgegeben, tippe auf „Wurde gedruckt“.</p>
+      <div class="table-wrap"><table><thead><tr><th>Nr.</th><th>Datum</th><th>Art</th><th>Empfänger</th><th>Betrag</th><th></th></tr></thead><tbody>
+      ${hidden.sort((a, b) => (b.seq || 0) - (a.seq || 0)).map(i => `<tr class="is-past"><td>${esc(i.number)}</td><td>${new Date(i.issued_on + "T12:00").toLocaleDateString("de-DE")}</td>
+        <td>${i.type === "quittung" ? "Quittung" : "Rechnung"}</td><td>${esc(billName(i))}</td><td>${eur(i.total)}</td>
+        <td><button class="btn btn-sm btn-outline" data-inv="pdf" data-id="${i.id}">PDF</button> <button class="btn btn-sm btn-outline" data-inv="printed" data-id="${i.id}">🖨 Wurde gedruckt</button></td></tr>`).join("")}</tbody></table></div></details>` : "";
     const of = t => shown.filter(i => i.type === t && !i.draft && forOffice(i)).length;
     $("inv-print-bills").textContent = `Nur Rechnungen (${of("rechnung")})`;
     $("inv-print-receipts").textContent = `Nur Quittungen (${of("quittung")})`;
@@ -4207,7 +4217,6 @@
   }
   async function invoicePdf(inv, win) {
     await ensurePdf();
-    if (!inv.draft && !inv.printed_at) db.markInvoicesPrinted([inv.id]).catch(() => {});
     const bytes = inv.type === "quittung"
       ? await receiptPdf([inv])
       : await EHFYDocs.invoice(inv, await issuer(), loadFont, cfg.documents.paymentDays);
@@ -4221,6 +4230,16 @@
     const inv = invoices.find(i => i.id === b.dataset.id), win = openTab();
     try { await invoicePdf(inv, win); } catch (e) { if (win) win.close(); alert(e.message); }
   });
+  // Knöpfe in der eingeklappten Liste „nicht gesendet/gedruckt“ wie in der Hauptliste
+  $("inv-hidden").addEventListener("click", ev => {
+    const b = ev.target.closest("button[data-inv]");
+    if (b) invAction(b).catch(e => alert(e.message));
+  });
+  async function invAction(b) {
+    const inv = invoices.find(i => i.id === b.dataset.id);
+    if (b.dataset.inv === "pdf") { const win = openTab(); try { await invoicePdf(inv, win); } catch (e) { if (win) win.close(); throw e; } }
+    if (b.dataset.inv === "printed") { await db.markInvoicesPrinted([inv.id]); await loadInvoices(); }
+  }
   $("inv-rows").addEventListener("click", async ev => {
     const b = ev.target.closest("button[data-inv]");
     if (!b) return;
@@ -4232,6 +4251,7 @@
       }
       if (b.dataset.inv === "mail") await sendBill(inv);
       if (b.dataset.inv === "edit") await correctBill(inv);
+      if (b.dataset.inv === "printed") { await db.markInvoicesPrinted([inv.id]); await loadInvoices(); }
       if (b.dataset.inv === "link") { await linkInvoiceAsk(inv); await loadInvoices(); }
       if (b.dataset.inv === "paid") { await db.setInvoiceStatus(inv.id, "bezahlt"); await loadInvoices(); }
       if (b.dataset.inv === "cancel" && confirm(`${inv.number} stornieren?\n\nDie Nummer bleibt erhalten und wird als storniert markiert.`)) {
