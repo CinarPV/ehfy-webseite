@@ -210,6 +210,9 @@
         check(await sb.from("invoices").update({ status, paid_on: status === "bezahlt" ? new Date().toISOString().slice(0, 10) : null }).eq("id", id));
       },
       // Beleg nachträglich einem Schüler zuordnen
+      async waiveInvoice(id, note) {
+        check(await sb.rpc("waive_invoice", { p_id: id, p_note: note }));
+      },
       async correctInvoiceRecipient(id, changes) {
         return check(await sb.rpc("correct_invoice_recipient", { p_id: id, p_changes: changes }));
       },
@@ -576,6 +579,10 @@
       async setInvoiceStatus(id, status) {
         const inv = (load().invoices || []).find(i => i.id === id);
         inv.status = status; inv.paid_on = status === "bezahlt" ? new Date().toISOString().slice(0, 10) : null; save();
+      },
+      async waiveInvoice(id, note) {
+        const inv = (load().invoices || []).find(i => i.id === id);
+        inv.status = "verzichtet"; inv.paid_on = null; inv.waive_note = note; save();
       },
       async correctInvoiceRecipient(id, changes) {
         const inv = (load().invoices || []).find(i => i.id === id);

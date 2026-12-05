@@ -10,7 +10,7 @@ with checks(datei, art, name) as (values
   ('update-rechnung-betrieb.sql', 'f', 'set_invoice_recipient'),
   ('update-beleg-gedruckt.sql', 'f', 'mark_invoices_printed'),
   ('update-beleg-korrektur.sql', 'f', 'correct_invoice_recipient'),
-  ('update-rechnung-verzichtet.sql', 'k', 'verzichtet'),
+  ('update-rechnung-verzichtet.sql', 'f', 'waive_invoice'),
   ('update-schreiben.sql', 't', 'mail_log'),
   ('update-ausweisnummer.sql', 'c', 'registrations.sehtest_id_no'),
   ('update-nur-sehtest.sql', 'c', 'registrations.sehtest_only'),

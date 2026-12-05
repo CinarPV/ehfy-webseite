@@ -4177,7 +4177,7 @@
         <td>${i.type === "quittung" ? "Quittung" : "Rechnung"}</td>
         <td>${esc(billName(i))}${forOffice(i) ? "" : '<br><span class="small muted">nicht auf der Teilnehmerliste – nicht im Download</span>'}${i.registration_id ? "" : `<br><button class="btn btn-sm" data-inv="link" data-id="${i.id}">Schüler zuordnen</button>`}</td>
         <td><strong>${eur(i.total)}</strong></td>
-        <td>${INV_STATUS[i.status]}${i.sent_at ? `<br><span class="mail-badge" title="${esc(i.sent_to || "")}">✉ gesendet ${new Date(i.sent_at).toLocaleDateString("de-DE")}</span>` : ""}${i.printed_at ? `<br><span class="small muted">🖨 gedruckt ${new Date(i.printed_at).toLocaleDateString("de-DE")}</span>` : ""}</td>
+        <td>${INV_STATUS[i.status]}${i.sent_at ? `<br><span class="mail-badge" title="${esc(i.sent_to || "")}">✉ gesendet ${new Date(i.sent_at).toLocaleDateString("de-DE")}</span>` : ""}${i.printed_at ? `<br><span class="small muted">🖨 gedruckt ${new Date(i.printed_at).toLocaleDateString("de-DE")}</span>` : ""}${i.status === "verzichtet" && i.waive_note ? `<br><span class="small muted">Grund: ${esc(i.waive_note)}</span>` : ""}</td>
         <td><div class="btn-row">
           <button class="btn btn-sm btn-outline" data-inv="pdf" data-id="${i.id}">PDF</button>
           ${i.status !== "storniert" && !i.draft ? `<button class="btn btn-sm btn-outline" data-inv="mail" data-id="${i.id}">E-Mail</button><button class="btn btn-sm btn-outline" data-inv="edit" data-id="${i.id}">✎ Korrigieren</button>` : ""}
@@ -4264,12 +4264,38 @@
       if (b.dataset.inv === "link") { await linkInvoiceAsk(inv); await loadInvoices(); }
       if (b.dataset.inv === "paid") { await db.setInvoiceStatus(inv.id, "bezahlt"); await loadInvoices(); }
       if (b.dataset.inv === "reopen" && confirm(`${inv.number} wieder auf „offen“ setzen (noch nicht bezahlt)?`)) { await db.setInvoiceStatus(inv.id, "offen"); await loadInvoices(); }
-      if (b.dataset.inv === "waive" && confirm(`Auf die Zahlung von ${inv.number} (${billName(inv)}, ${eur(inv.total)}) verzichten?\n\nDie Rechnung bleibt mit ihrer Nummer erhalten, wird als „verzichtet“ vermerkt und zählt nicht als Einnahme. Später wieder auf „offen“ setzbar.`)) { await db.setInvoiceStatus(inv.id, "verzichtet"); await loadInvoices(); }
+      if (b.dataset.inv === "waive") await waiveAsk(inv);
       if (b.dataset.inv === "cancel" && confirm(`${inv.number} stornieren?\n\nDie Nummer bleibt erhalten und wird als storniert markiert.`)) {
         await db.setInvoiceStatus(inv.id, "storniert"); await loadInvoices();
       }
     } catch (e) { alert(e.message); }
   });
+
+  // Verzichten mit Grund: Frist überschritten, Kulanz, Gutschein oder eigener Text
+  const WAIVE_REASONS = ["Zahlungsfrist nach Aufforderung überschritten", "Kulanz", "Gutschein", "Sonstiges"];
+  function waiveAsk(inv) {
+    return new Promise(resolve => {
+      const d = document.createElement("dialog");
+      d.className = "qr-dlg";
+      d.innerHTML = `<h3 style="margin:0 0 4px">Auf ${esc(inv.number)} verzichten</h3>
+        <p class="small muted" style="margin:0 0 10px">${esc(billName(inv))} · ${eur(inv.total)}. Die Rechnung bleibt mit ihrer Nummer erhalten, wird als „verzichtet“ vermerkt und zählt nicht als Einnahme. Später wieder auf „offen“ setzbar.</p>
+        <div class="waive-reasons">${WAIVE_REASONS.map((t, n) => `<label><input type="radio" name="wv" value="${esc(t)}" ${n === 0 ? "checked" : ""}> ${esc(t)}</label>`).join("")}</div>
+        <div class="field" style="margin-top:8px"><label for="wv-note">Notiz (freiwillig)</label><input id="wv-note" maxlength="200" placeholder="z. B. 2 Erinnerungen ohne Antwort"></div>
+        <p class="form-error" id="wv-error" role="alert"></p>
+        <div class="btn-row"><button class="btn" type="button" id="wv-ok">Verzichten</button><button class="btn btn-ghost" type="button" id="wv-cancel">Abbrechen</button></div>`;
+      document.body.appendChild(d);
+      const close = () => { d.close(); d.remove(); resolve(); };
+      $("wv-cancel").onclick = close;
+      $("wv-ok").onclick = async () => {
+        const reason = (d.querySelector('input[name="wv"]:checked') || {}).value || "";
+        const extra = $("wv-note").value.trim();
+        if (reason === "Sonstiges" && !extra) { $("wv-error").textContent = "Bitte bei „Sonstiges“ kurz den Grund eintragen."; return; }
+        const note = reason === "Sonstiges" ? extra : extra ? `${reason}: ${extra}` : reason;
+        try { await db.waiveInvoice(inv.id, note); close(); await loadInvoices(); } catch (e) { $("wv-error").textContent = e.message; }
+      };
+      d.showModal();
+    });
+  }
 
   // Beleg korrigieren: Name, Adresse, E-Mail. Gleiche Nummer, alte Angaben bleiben als Verlauf erhalten.
   // Bankverbindung kommt immer aus den Einstellungen – dort ändern, dann neu öffnen/senden.

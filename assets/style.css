@@ -967,3 +967,5 @@ dialog.sign-big::backdrop { background: #fff; }
 .pv-hint { flex-basis: 100%; }
 .pv-hint:empty { display: none; }
 .inv-month-row td { background: var(--soft, #f1f7f8); font-weight: 800; color: var(--aid-dark, #0b7b7f); text-transform: capitalize; padding-top: 10px; }
+.waive-reasons { display: grid; gap: 6px; }
+.waive-reasons label { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font-weight: 600; }

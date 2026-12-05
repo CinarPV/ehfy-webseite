@@ -387,6 +387,13 @@
       if (draft) { draft.row.status = status; }
       await (draft ? (applyOp(state, { type: "inv-status", id, status }), finish()) : queue({ type: "inv-status", id, status }));
     },
+    async waiveInvoice(id, note) {
+      if (!isOnline()) throw new Error("Zum Verzichten braucht es Internet.");
+      await remote.waiveInvoice(id, note);
+      const inv = state.invoices.find(i => i.id === id);
+      if (inv) { inv.status = "verzichtet"; inv.paid_on = null; inv.waive_note = note; }
+      await finish();
+    },
     async correctInvoiceRecipient(id, changes) {
       if (!isOnline()) throw new Error("Zum Korrigieren einer Rechnung braucht es Internet.");
       const rec = await remote.correctInvoiceRecipient(id, changes);
