@@ -4373,19 +4373,45 @@
           <div class="field"><label for="ce-city">Ort</label><input id="ce-city" value="${esc(rc.city || "")}"></div>
           <div class="field full"><label for="ce-email">E-Mail</label><input id="ce-email" type="email" value="${esc(rc.email || "")}"></div>
         </div>
-        <p class="small muted">Bankverbindung falsch? Unter Mehr → Einstellungen → Bankverbindung ändern – sie wird beim nächsten Öffnen oder Senden automatisch übernommen.${inv.type === "rechnung" ? " Rechnung an einen Betrieb? Beim E-Mail-Senden „Rechnung an einen Betrieb …“." : ""}</p>
+        ${inv.type === "rechnung" ? `<div class="pd-who" style="margin-top:10px"><span class="small"><strong>Rechnungsempfänger:</strong></span>
+          <label><input type="radio" name="ce-who" value="person" ${rc.bill_to === "firma" && rc.company && rc.company.name ? "" : "checked"}> Teilnehmer/in (Name oben)</label>
+          <label><input type="radio" name="ce-who" value="firma" ${rc.bill_to === "firma" && rc.company && rc.company.name ? "checked" : ""}> Betrieb / Firma (zahlt für den Teilnehmer)</label></div>
+        <div class="form-grid" id="ce-co" style="margin-top:6px">
+          <div class="field full"><label for="ce-co-name">Betrieb / Firma</label><input id="ce-co-name" value="${esc((rc.company || {}).name || "")}"></div>
+          <div class="field full"><label for="ce-co-attn">z. Hd. (freiwillig)</label><input id="ce-co-attn" value="${esc((rc.company || {}).attn || "")}"></div>
+          <div class="field full"><label for="ce-co-street">Straße und Nr.</label><input id="ce-co-street" value="${esc((rc.company || {}).street || "")}"></div>
+          <div class="field"><label for="ce-co-zip">PLZ</label><input id="ce-co-zip" inputmode="numeric" value="${esc((rc.company || {}).zip || "")}"></div>
+          <div class="field"><label for="ce-co-city">Ort</label><input id="ce-co-city" value="${esc((rc.company || {}).city || "")}"></div>
+          <div class="field full"><label for="ce-co-email">E-Mail des Betriebs</label><input id="ce-co-email" type="email" value="${esc((rc.company || {}).email || "")}"></div>
+        </div>` : ""}
+        <p class="small muted">Bankverbindung falsch? Unter Mehr → Einstellungen → Bankverbindung ändern – sie wird beim nächsten Öffnen oder Senden automatisch übernommen.</p>
         <p class="form-error" id="ce-error" role="alert"></p>
         <div class="btn-row"><button class="btn" type="button" id="ce-mail">Speichern und neu senden</button><button class="btn btn-ghost" type="button" id="ce-pdf">Speichern und öffnen</button><button class="btn btn-ghost" type="button" id="ce-cancel">Abbrechen</button></div>`;
       document.body.appendChild(d);
       const close = () => { d.close(); d.remove(); resolve(); };
       $("ce-cancel").onclick = close;
+      // Betriebsfelder nur zeigen, wenn „Betrieb“ gewählt ist
+      const showCo = () => { const co = $("ce-co"); if (co) co.classList.toggle("hidden", (d.querySelector('input[name="ce-who"]:checked') || {}).value !== "firma"); };
+      d.querySelectorAll('input[name="ce-who"]').forEach(x => x.onchange = showCo); showCo();
       const save = async () => {
         const ch = { name: $("ce-name").value.trim(), street: $("ce-street").value.trim(), zip: $("ce-zip").value.trim(), city: $("ce-city").value.trim(), email: $("ce-email").value.trim() };
         if (!ch.name) throw new Error("Bitte einen Namen eintragen.");
         const same = ["name", "street", "zip", "city", "email"].every(k => (rc[k] || "") === ch[k]);
-        if (same) return inv;
-        const rec = await db.correctInvoiceRecipient(inv.id, ch);
-        return { ...inv, recipient: rec };
+        let cur = inv;
+        if (!same) cur = { ...cur, recipient: await db.correctInvoiceRecipient(inv.id, ch) };
+        // Empfänger Teilnehmer oder Betrieb (nur Rechnungen)
+        const who = (d.querySelector('input[name="ce-who"]:checked') || {}).value;
+        if (inv.type === "rechnung" && who) {
+          const old = rc.company || {}, wasFirma = rc.bill_to === "firma" && !!old.name;
+          if (who === "firma") {
+            const co = { name: $("ce-co-name").value.trim(), attn: $("ce-co-attn").value.trim(), street: $("ce-co-street").value.trim(),
+              zip: $("ce-co-zip").value.trim(), city: $("ce-co-city").value.trim(), email: $("ce-co-email").value.trim() };
+            if (!co.name) throw new Error("Bitte den Namen des Betriebs eintragen.");
+            const coSame = wasFirma && ["name", "attn", "street", "zip", "city", "email"].every(k => (old[k] || "") === co[k]);
+            if (!coSame) cur = { ...cur, recipient: await db.setInvoiceRecipient(inv.id, co, "firma") };
+          } else if (wasFirma) cur = { ...cur, recipient: await db.setInvoiceRecipient(inv.id, null, "person") };
+        }
+        return cur;
       };
       $("ce-mail").onclick = async () => { try { const fresh = await save(); close(); await loadInvoices(); await sendBill(fresh); } catch (e) { $("ce-error").textContent = e.message; } };
       $("ce-pdf").onclick = async () => { const win = openTab(); try { const fresh = await save(); close(); await loadInvoices(); await invoicePdf(fresh, win); } catch (e) { if (win) win.close(); $("ce-error").textContent = e.message; } };
