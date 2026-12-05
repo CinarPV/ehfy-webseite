@@ -43,7 +43,7 @@
         <!-- Übersicht -->
         <div id="app-view" class="hidden">
           <div class="admin-top no-print">
-            <h1>Verwaltung <span class="small muted" style="font-weight:600">Version 164</span></h1>
+            <h1>Verwaltung <span class="small muted" style="font-weight:600">Version 165</span></h1>
             <div class="sync-mini" id="sync-bar" role="status">
               <span class="sync-dot" id="sync-dot"></span>
               <span id="sync-text" class="small"></span>
@@ -303,6 +303,8 @@
               <p class="form-error" id="inv-print-error" role="alert"></p>
               <p class="small muted" style="margin:8px 0 0">Stornierte Belege werden mitgedruckt und sind als storniert markiert, damit die Nummern lückenlos bleiben.</p>
             </div>
+            <div class="field no-print" style="margin:0 0 12px"><label for="inv-search">Beleg suchen</label>
+              <input id="inv-search" type="search" autocomplete="off" placeholder="Rechnungsnummer, Name, Betrieb oder E-Mail – sucht im ganzen Jahr"></div>
             <div id="inv-sent" class="no-print"></div>
             <div class="table-wrap">
               <table>

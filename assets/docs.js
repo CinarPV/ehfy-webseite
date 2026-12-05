@@ -283,7 +283,8 @@
     const sig = await embedSig(pdf, issuer);
     for (const inv of invoices) {
       const page = pdf.addPage(A4);
-      frame(page, f, issuer, "Quittung", [["Quittungs-Nr.", inv.number], ["Datum", fmtDate(inv.issued_on)], ["Zahlungsart", "Bar"]]);
+      frame(page, f, issuer, "Quittung", [["Quittungs-Nr.", inv.number], ["Datum", fmtDate(inv.issued_on)], ["Zahlungsart", "Bar"],
+        ...(inv.recipient && inv.recipient.corrected_at ? [["Korrigiert am", fmtDate(inv.recipient.corrected_at)]] : [])]);
       addressBlock(page, f, "Erhalten von", { name: inv.recipient.name, street: inv.recipient.birth_date ? `geb. ${fmtBirth(inv.recipient.birth_date)}` : "" }, A4[1] - 230);
       const y = itemsTable(page, f, inv.items, A4[1] - 340, false);
       totalBox(page, f, inv.total, y - 20, "Gesamtbetrag");
@@ -321,6 +322,8 @@
     const rows = [["Rechnungs-Nr.", inv.number], ["Rechnungsdatum", fmtDate(inv.issued_on)]];
     if (inv.service_date) rows.push(["Leistungsdatum", fmtDate(inv.service_date)]);
     if (issuer.taxNumber) rows.push(["Steuernummer", issuer.taxNumber]);
+    // Korrigierte Fassung (z. B. Adresse berichtigt): gleiche Nummer, mit Hinweis
+    if (inv.recipient && inv.recipient.corrected_at) rows.push(["Korrigiert am", fmtDate(inv.recipient.corrected_at)]);
     frame(page, f, issuer, "Rechnung", rows);
     addressBlock(page, f, "Rechnung an", billTo(inv.recipient), A4[1] - 222);
     const y = itemsTable(page, f, inv.items, A4[1] - 340, true);

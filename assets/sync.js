@@ -387,6 +387,14 @@
       if (draft) { draft.row.status = status; }
       await (draft ? (applyOp(state, { type: "inv-status", id, status }), finish()) : queue({ type: "inv-status", id, status }));
     },
+    async correctInvoiceRecipient(id, changes) {
+      if (!isOnline()) throw new Error("Zum Korrigieren einer Rechnung braucht es Internet.");
+      const rec = await remote.correctInvoiceRecipient(id, changes);
+      const inv = state.invoices.find(i => i.id === id);
+      if (inv && rec) inv.recipient = rec;
+      await finish();
+      return rec;
+    },
     // „Gedruckt“-Vermerk: online sofort, ohne Internet später beim nächsten Drucken/Öffnen
     async markInvoicesPrinted(ids) {
       ids = ids.filter(id => { const inv = state.invoices.find(i => i.id === id); return inv && !inv.draft && !inv.printed_at; });

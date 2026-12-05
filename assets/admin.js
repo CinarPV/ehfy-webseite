@@ -2534,6 +2534,7 @@
     }
     if (r && ev.target.closest("[data-reg-edit]")) return openEdit(r);
     const bill = ev.target.closest("[data-bill]");
+    if (r && bill && bill.dataset.bill === "edit") { const inv = attInvs.find(i => i.id === bill.dataset.billId); if (inv) return correctBill(inv).then(() => loadCourses()).catch(e => { errBox.textContent = e.message; }); return; }
     if (r && bill) return billAction(bill.dataset.bill, bill.dataset.billType, r, courseOf(r), () => loadCourses()).catch(e => { errBox.textContent = e.message; });
     const one = ev.target.closest("[data-one-print]");
     if (r && one) return runDoc(one.dataset.onePrint, [r], courseOf(r), msg => { errBox.textContent = msg; });
@@ -2823,6 +2824,7 @@
       return;
     }
     const bill = ev.target.closest("[data-bill]");
+    if (bill && bill.dataset.bill === "edit") { const inv = studentInvs.find(i => i.id === bill.dataset.billId); if (inv) return correctBill(inv).then(() => loadStudents()).catch(e => show(e.message)); return; }
     if (bill) return billAction(bill.dataset.bill, bill.dataset.billType, r, courseFor(r), () => loadStudents()).catch(e => show(e.message));
     const mailKind = ev.target.closest("[data-sc-mail]");
     if (mailKind) {
@@ -3951,7 +3953,7 @@
   const billBtns = (r, invs) => ["quittung", "rechnung"].map(t => {
     const L = t === "quittung" ? "Quittung" : "Rechnung";
     const h = (invs || []).find(i => i.registration_id === r.id && i.type === t && i.status !== "storniert" && !i.draft);
-    return h ? `<button class="btn btn-sm btn-ghost" type="button" data-bill="make" data-bill-type="${t}">📄 ${L} ${esc(h.number)} öffnen</button>`
+    return h ? `<button class="btn btn-sm btn-ghost" type="button" data-bill="make" data-bill-type="${t}">📄 ${L} ${esc(h.number)} öffnen</button><button class="btn btn-sm btn-ghost" type="button" data-bill="edit" data-bill-id="${h.id}" title="${L} korrigieren">✎</button>`
       : `<button class="btn btn-sm btn-ghost" type="button" data-bill="preview" data-bill-type="${t}">${L}-Vorschau</button><button class="btn btn-sm" type="button" data-bill="make" data-bill-type="${t}">${L} erstellen</button>`;
   }).join("");
   async function billAction(mode, type, r, course, done) {
@@ -4037,6 +4039,7 @@
   let invMonth = String(new Date().getMonth() + 1).padStart(2, "0");
   const inMonth = i => !invMonth || i.issued_on.slice(5, 7) === invMonth;
   $("inv-month").onchange = () => { invMonth = $("inv-month").value; renderInvoiceRows(); };
+  $("inv-search").addEventListener("input", () => renderInvoiceRows());
   // Alle Belege des gewählten Monats als eine PDF, in Nummernfolge
   async function printMonth(type, label) {
     $("inv-print-error").textContent = "";
@@ -4123,7 +4126,10 @@
       const key = String(n + 1).padStart(2, "0");
       return `<option value="${key}" ${key === invMonth ? "selected" : ""}>${m} (${counts[key] || 0})</option>`;
     }).join("");
-    const shown = live.filter(inMonth);
+    // Suche (Nummer, Name, Betrieb, E-Mail): sucht im ganzen geladenen Jahr, auch Stornierte
+    const words = ($("inv-search").value || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const hay = i => { const rc = i.recipient || {}, co = rc.company || {}; return [i.number, rc.name, rc.email, co.name, co.email, i.sent_to, ...(rc.history || []).map(h => h.name)].join(" ").toLowerCase(); };
+    const shown = words.length ? invoices.filter(i => words.every(w => hay(i).includes(w))) : live.filter(inMonth);
     const of = t => shown.filter(i => i.type === t && !i.draft && forOffice(i)).length;
     $("inv-print-bills").textContent = `Nur Rechnungen (${of("rechnung")})`;
     $("inv-print-receipts").textContent = `Nur Quittungen (${of("quittung")})`;
@@ -4156,7 +4162,7 @@
         <td>${INV_STATUS[i.status]}${i.sent_at ? `<br><span class="mail-badge" title="${esc(i.sent_to || "")}">✉ gesendet ${new Date(i.sent_at).toLocaleDateString("de-DE")}</span>` : ""}${i.printed_at ? `<br><span class="small muted">🖨 gedruckt ${new Date(i.printed_at).toLocaleDateString("de-DE")}</span>` : ""}</td>
         <td><div class="btn-row">
           <button class="btn btn-sm btn-outline" data-inv="pdf" data-id="${i.id}">PDF</button>
-          ${i.status !== "storniert" && !i.draft ? `<button class="btn btn-sm btn-outline" data-inv="mail" data-id="${i.id}">E-Mail</button>` : ""}
+          ${i.status !== "storniert" && !i.draft ? `<button class="btn btn-sm btn-outline" data-inv="mail" data-id="${i.id}">E-Mail</button><button class="btn btn-sm btn-outline" data-inv="edit" data-id="${i.id}">✎ Korrigieren</button>` : ""}
           ${i.status === "offen" ? `<button class="btn btn-sm btn-outline" data-inv="paid" data-id="${i.id}">bezahlt</button>` : ""}
           ${i.status !== "storniert" ? `<button class="btn btn-sm btn-outline" data-inv="cancel" data-id="${i.id}" title="Stornieren">✕</button>` : ""}
         </div></td>
@@ -4225,6 +4231,7 @@
         try { await invoicePdf(inv, win); } catch (e) { if (win) win.close(); throw e; }
       }
       if (b.dataset.inv === "mail") await sendBill(inv);
+      if (b.dataset.inv === "edit") await correctBill(inv);
       if (b.dataset.inv === "link") { await linkInvoiceAsk(inv); await loadInvoices(); }
       if (b.dataset.inv === "paid") { await db.setInvoiceStatus(inv.id, "bezahlt"); await loadInvoices(); }
       if (b.dataset.inv === "cancel" && confirm(`${inv.number} stornieren?\n\nDie Nummer bleibt erhalten und wird als storniert markiert.`)) {
@@ -4232,6 +4239,42 @@
       }
     } catch (e) { alert(e.message); }
   });
+
+  // Beleg korrigieren: Name, Adresse, E-Mail. Gleiche Nummer, alte Angaben bleiben als Verlauf erhalten.
+  // Bankverbindung kommt immer aus den Einstellungen – dort ändern, dann neu öffnen/senden.
+  function correctBill(inv) {
+    return new Promise(resolve => {
+      const rc = inv.recipient || {}, L = inv.type === "quittung" ? "Quittung" : "Rechnung";
+      const d = document.createElement("dialog");
+      d.className = "qr-dlg";
+      d.innerHTML = `<h3 style="margin:0 0 4px">${L} ${esc(inv.number)} korrigieren</h3>
+        <p class="small muted" style="margin:0 0 10px">Für falschen Namen, falsche Adresse oder E-Mail. Nummer, Datum, Betrag und Leistung bleiben gleich; die alten Angaben werden aufbewahrt, auf dem Beleg steht „Korrigiert am …“. Ist der <strong>Betrag oder die Leistung</strong> falsch: ${L} stornieren (✕) und neu erstellen.</p>
+        <div class="form-grid">
+          <div class="field full"><label for="ce-name">Name</label><input id="ce-name" value="${esc(rc.name || "")}"></div>
+          <div class="field full"><label for="ce-street">Straße und Nr.</label><input id="ce-street" value="${esc(rc.street || "")}"></div>
+          <div class="field"><label for="ce-zip">PLZ</label><input id="ce-zip" inputmode="numeric" value="${esc(rc.zip || "")}"></div>
+          <div class="field"><label for="ce-city">Ort</label><input id="ce-city" value="${esc(rc.city || "")}"></div>
+          <div class="field full"><label for="ce-email">E-Mail</label><input id="ce-email" type="email" value="${esc(rc.email || "")}"></div>
+        </div>
+        <p class="small muted">Bankverbindung falsch? Unter Mehr → Einstellungen → Bankverbindung ändern – sie wird beim nächsten Öffnen oder Senden automatisch übernommen.${inv.type === "rechnung" ? " Rechnung an einen Betrieb? Beim E-Mail-Senden „Rechnung an einen Betrieb …“." : ""}</p>
+        <p class="form-error" id="ce-error" role="alert"></p>
+        <div class="btn-row"><button class="btn" type="button" id="ce-mail">Speichern und neu senden</button><button class="btn btn-ghost" type="button" id="ce-pdf">Speichern und öffnen</button><button class="btn btn-ghost" type="button" id="ce-cancel">Abbrechen</button></div>`;
+      document.body.appendChild(d);
+      const close = () => { d.close(); d.remove(); resolve(); };
+      $("ce-cancel").onclick = close;
+      const save = async () => {
+        const ch = { name: $("ce-name").value.trim(), street: $("ce-street").value.trim(), zip: $("ce-zip").value.trim(), city: $("ce-city").value.trim(), email: $("ce-email").value.trim() };
+        if (!ch.name) throw new Error("Bitte einen Namen eintragen.");
+        const same = ["name", "street", "zip", "city", "email"].every(k => (rc[k] || "") === ch[k]);
+        if (same) return inv;
+        const rec = await db.correctInvoiceRecipient(inv.id, ch);
+        return { ...inv, recipient: rec };
+      };
+      $("ce-mail").onclick = async () => { try { const fresh = await save(); close(); await loadInvoices(); await sendBill(fresh); } catch (e) { $("ce-error").textContent = e.message; } };
+      $("ce-pdf").onclick = async () => { const win = openTab(); try { const fresh = await save(); close(); await loadInvoices(); await invoicePdf(fresh, win); } catch (e) { if (win) win.close(); $("ce-error").textContent = e.message; } };
+      d.showModal();
+    });
+  }
 
   // Neue Rechnung mit freien Positionen
   const idlg = $("inv-dialog");
