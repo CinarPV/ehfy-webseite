@@ -18,6 +18,7 @@ with checks(datei, art, name) as (values
   ('update-sehtest-protokoll.sql', 'c', 'registrations.sehtest_nr'),
   ('update-sehtest-pruefer.sql', 'c', 'registrations.sehtest_examiner'),
   ('update-sehtest-ausgestellt.sql', 'c', 'registrations.sehtest_issued_at'),
+  ('update-eh-bescheinigung.sql', 'c', 'registrations.eh_cert_at'),
   ('update-sehtest-ausschuss.sql', 'f', 'void_sehtest'),
   ('update-sehtest-startnummer.sql', 'f', 'get_next_sehtest_nr'),
   ('update-sehtest-zaehler.sql', 'f', 'sehtest_next_back'),

@@ -1273,9 +1273,10 @@
         <div class="btn-row" style="margin-top:10px"><button class="btn" type="button" data-day-tab="anwesenheit" data-day-course="${c.id}">Kurstag öffnen</button>
           <button class="btn btn-ghost" type="button" data-cap-open>📷 Schüler erfassen</button><button class="btn btn-ghost" type="button" data-qr-general>▦ QR-Code (immer gültig)</button></div>`;
     }).join("") : `<p class="start-big">Heute ist kein Kurs.</p>${upcoming[0] ? `<p class="small muted">Nächster Kurs: ${dayText(upcoming[0].starts_at)} in ${esc(upcoming[0].location)}</p>` : ""}`);
-    const st = db.status(), unwritten = attRegs.filter(needsCert).length;
+    const st = db.status(), unwritten = attRegs.filter(needsCert).length, ehOpen = attRegs.filter(needsEh).length;
     const todo = [
       [unwritten, unwritten === 1 ? "Sehtest-Bescheinigung noch nicht geschrieben" : "Sehtest-Bescheinigungen noch nicht geschrieben", 'data-go="sehtests"'],
+      [ehOpen, ehOpen === 1 ? "Erste-Hilfe-Bescheinigung noch nicht geschrieben" : "Erste-Hilfe-Bescheinigungen noch nicht geschrieben", "data-eh-open"],
       [uncheckedCount, uncheckedCount === 1 ? "Schüler noch nicht abgehakt" : "Schüler noch nicht abgehakt", 'data-unchecked'],
       [feeTotal, feeTotal === 1 ? "Ausfallgebühr offen" : "Ausfallgebühren offen", 'data-go="gebuehren"'],
       [st.pending, st.pending === 1 ? "Änderung nicht synchronisiert" : "Änderungen nicht synchronisiert", "data-sync"]
@@ -1303,6 +1304,7 @@
     if (ev.target.closest("[data-qr-general]")) return $("qr-general").click();
     if (open) return goCourse(open.dataset.open);
     if (ev.target.closest("[data-sync]")) return runSync();
+    if (ev.target.closest("[data-eh-open]")) return askCertificates();
     if (ev.target.closest("[data-unchecked]")) {
       const d = $("att-unchecked").querySelector("details");
       if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); }
@@ -1414,6 +1416,46 @@
     // Nicht direkt abhaken: erst das Fenster mit allen Angaben und der großen Nummer, dort schreiben und bestätigen
     return certSheet(r, null);
   }
+  // ---------- Erste-Hilfe-Bescheinigung geschrieben? Wie beim Sehtest: nachfragen und sichtbar abhaken ----------
+  const ehCourse = r => attById[r.course_id] || courses.find(x => x.id === r.course_id);
+  const ehDue = r => r.status === "teilgenommen" && !r.sehtest_only && !r.eh_cert_at;
+  // Erinnerung erst, wenn der Kurs vorbei ist
+  const needsEh = r => ehDue(r) && (() => { const c = ehCourse(r); return !!c && new Date(c.ends_at || c.starts_at) <= new Date(); })();
+  const ehBtn = r => r.status !== "teilgenommen" || r.sehtest_only ? "" : `<button class="chip-btn ${r.eh_cert_at ? "on" : ""}" type="button" data-eh-cert aria-pressed="${!!r.eh_cert_at}">📄 ${r.eh_cert_at ? "EH-Bescheinigung geschrieben ✓" : "EH-Bescheinigung noch nicht geschrieben ›"}</button>`;
+  async function toggleEh(r) {
+    if (r.eh_cert_at) {
+      if (!confirm(`Haken „Erste-Hilfe-Bescheinigung geschrieben“ bei ${r.first_name} ${r.last_name} entfernen?`)) return;
+      return db.updateRegistration(r.id, { eh_cert_at: null });
+    }
+    return ehAsk([r], true);
+  }
+  // Nach dem Drucken/Senden oder per Knopf: „Ja, geschrieben“ hakt ab
+  function ehAsk(people, withPrint) {
+    const list = people.filter(ehDue);
+    if (!list.length) return Promise.resolve();
+    return new Promise(resolve => {
+      const d = document.createElement("dialog");
+      d.className = "qr-dlg";
+      d.innerHTML = `<h3 style="margin:0 0 6px">Erste-Hilfe-Bescheinigung geschrieben?</h3>
+        <p style="margin:0 0 10px">${list.map(r => `<strong>${esc(r.last_name)}, ${esc(r.first_name)}</strong>`).join("<br>")}</p>
+        <p class="form-error" id="eh-error" role="alert"></p>
+        <div class="btn-row" style="flex-wrap:wrap"><button class="btn" type="button" data-eh-yes>✓ Ja, ${list.length > 1 ? `alle ${list.length} ` : ""}geschrieben</button>
+          ${withPrint ? '<button class="btn btn-ghost" type="button" data-eh-print>🖨 Erst drucken</button>' : ""}
+          <button class="btn btn-ghost" type="button" data-eh-no>Noch nicht</button></div>`;
+      document.body.appendChild(d);
+      const close = () => { d.close(); d.remove(); refreshViews(); resolve(); };
+      d.addEventListener("click", async ev => {
+        if (ev.target.closest("[data-eh-no]")) return close();
+        if (ev.target.closest("[data-eh-print]")) return runDoc("bescheinigung", list, ehCourse(list[0]), msg => { $("eh-error").textContent = msg; }, true);
+        if (ev.target.closest("[data-eh-yes]")) {
+          try { const at = new Date().toISOString(); for (const r of list) await db.updateRegistration(r.id, { eh_cert_at: at }); close(); }
+          catch (e) { $("eh-error").textContent = e.message; }
+        }
+      });
+      d.oncancel = e => { e.preventDefault(); close(); };
+      d.showModal();
+    });
+  }
   // ---------- Nachfragen: Sehtest-Bescheinigung schon geschrieben? (bis „Ja“ kommt) ----------
   // Nur bestandene Sehtests bekommen eine Bescheinigung – bei „nicht bestanden“ nicht nachfragen
   function needsCert(r) { return r.sehtest_passed === true && Boolean(r.sehtest_nr) && !r.sehtest_issued_at && !r.sehtest_void_at; }
@@ -1423,12 +1465,23 @@
     if (d) return d;
     d = document.createElement("dialog");
     d.id = "cert-dialog"; d.className = "qr-dlg";
-    d.innerHTML = `<h3 style="margin:0 0 6px">Sehtest-Bescheinigung schon geschrieben?</h3>
+    d.innerHTML = `<h3 style="margin:0 0 6px">Bescheinigungen schon geschrieben?</h3>
       <div id="cert-list"></div>
       <div class="btn-row" style="margin-top:12px"><button class="btn btn-ghost" type="button" id="cert-later">Nein, noch nicht</button></div>`;
     document.body.appendChild(d);
     $("cert-later").onclick = () => d.close();
     $("cert-list").addEventListener("click", async ev => {
+      const eh = ev.target.closest("[data-eh-ok]"), ehp = ev.target.closest("[data-eh-pr]");
+      if (eh || ehp) {
+        const id = (eh || ehp).dataset.ehOk || (eh || ehp).dataset.ehPr;
+        const r = (await db.listAllRegistrations()).find(x => x.id === id);
+        if (!r) return;
+        if (ehp) return runDoc("bescheinigung", [r], ehCourse(r), msg => { ehp.textContent = msg; }, true);
+        await db.updateRegistration(r.id, { eh_cert_at: new Date().toISOString() });
+        eh.closest(".cert-row").remove();
+        if (!$("cert-list").querySelector(".cert-row")) d.close();
+        return;
+      }
       const b = ev.target.closest("[data-cert]");
       if (!b) return;
       const r = (await openCerts()).find(x => x.id === b.dataset.cert);
@@ -1448,12 +1501,16 @@
   }
   async function askCertificates(onlyIds) {
     if ($("app-view").classList.contains("hidden") || document.querySelector("dialog[open]")) return;
-    let list = await openCerts().catch(() => []);
+    const all = await db.listAllRegistrations().catch(() => []);
+    let list = all.filter(needsCert);
     if (onlyIds) list = list.filter(r => onlyIds.includes(r.id));
-    if (!list.length) return;
+    const ehList = onlyIds ? [] : all.filter(needsEh);
+    if (!list.length && !ehList.length) return;
     const d = certDialog();
-    $("cert-list").innerHTML = list.map(r => `<div class="cert-row"><span><strong>Nr. ${esc(r.sehtest_nr)}</strong> · ${esc(r.last_name)}, ${esc(r.first_name)}${r.sehtest_on ? ` <span class="small muted">· ${birthText(r.sehtest_on)}</span>` : ""}</span>
-      <button class="btn btn-sm" type="button" data-cert="${r.id}">Jetzt schreiben ›</button></div>`).join("");
+    $("cert-list").innerHTML = (list.length ? '<p class="small muted" style="margin:6px 0 2px">Sehtest-Bescheinigung</p>' : "") + list.map(r => `<div class="cert-row"><span><strong>Nr. ${esc(r.sehtest_nr)}</strong> · ${esc(r.last_name)}, ${esc(r.first_name)}${r.sehtest_on ? ` <span class="small muted">· ${birthText(r.sehtest_on)}</span>` : ""}</span>
+      <button class="btn btn-sm" type="button" data-cert="${r.id}">Jetzt schreiben ›</button></div>`).join("")
+      + (ehList.length ? '<p class="small muted" style="margin:10px 0 2px">Erste-Hilfe-Bescheinigung</p>' : "") + ehList.map(r => { const c = ehCourse(r); return `<div class="cert-row"><span><strong>${esc(r.last_name)}, ${esc(r.first_name)}</strong>${c ? ` <span class="small muted">· Kurs ${shortDay(c.starts_at)}</span>` : ""}</span>
+      <span class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-eh-pr="${r.id}">🖨</button><button class="btn btn-sm" type="button" data-eh-ok="${r.id}">✓ Ist geschrieben</button></span></div>`; }).join("");
     d.showModal();
   }
   function refreshViews() {
@@ -1588,6 +1645,11 @@
       if (read) {
         const n = read.dataset.read, cur = stReadOf(stRun.marks, n).v;
         stSetRead(n, { v: cur === read.dataset.val ? null : read.dataset.val });
+        // „nichts erkannt“: offene Ringe der abgefragten Zeilen als falsch → Test nicht bestanden, Ergebnis kann übernommen werden
+        if (read.dataset.val === "nichts" && cur !== "nichts") {
+          const k = Number(n), rows = S.rowsToFill(stRun.marks, k), t = S.test(k);
+          stRun.marks[k] = S.marksOf(stRun.marks, k).split("").map((x, i) => (x === "." && rows.includes(t.rings[i].row) ? "f" : x)).join("");
+        }
         stRender();
         return stReadSave(0);
       }
@@ -1793,7 +1855,7 @@
         ${line("Sehhilfe", AID_LABEL[aidKind(r)] || "–")}
         ${line("Datum", day ? birthText(day) : "–")}
         ${line("Bezahlt", r.payment_method ? esc(payLabel(r.payment_method)) : '<span style="color:var(--danger)">nein</span>')}
-      </table>${ok ? '<p class="small muted" style="margin-top:8px">Erst die Bescheinigung mit diesen Angaben schreiben, dann bestätigen.</p>' : '<p class="small muted">Nicht bestanden: keine Bescheinigung. Protokoll trotzdem aufbewahren.</p>'}`;
+      </table>${ok ? '<p class="small muted" style="margin-top:8px">Erst die Bescheinigung mit diesen Angaben schreiben, dann bestätigen.</p>' : `<p class="small muted">Sehtest durchgeführt und abgeschlossen: nicht bestanden. Keine Sehtest-Bescheinigung, Protokoll aufbewahren.</p>${ehDue(r) ? '<p style="margin:6px 0 0"><strong>Die Erste-Hilfe-Bescheinigung bekommt der Schüler trotzdem.</strong></p>' : ""}`}`;
     $("cs-error").textContent = "";
     $("cs-done").textContent = ok ? "✓ Bescheinigung ist geschrieben – bestätigen" : "✓ Erledigt";
     $("cs-done").disabled = ok && !r.sehtest_nr;
@@ -1803,6 +1865,7 @@
         if (ok && !r.sehtest_nr) { $("cs-error").textContent = "Ohne feste Nummer kann nicht bestätigt werden. Bitte erst synchronisieren."; return; }
         if (ok && !r.sehtest_issued_at) await db.updateRegistration(r.id, { sehtest_issued_at: new Date().toISOString() });
         d.close();
+        if (!ok && ehDue(r)) await ehAsk([r], true);
       } catch (e) { $("cs-error").textContent = e.message; }
       finally { $("cs-done").disabled = false; }
     };
@@ -1863,7 +1926,7 @@
   }
   // Knopf je nach Stand: bestätigt → Protokoll öffnen; etwas zwischengespeichert → weitermachen; sonst durchführen
   const stStarted = r => !!(r.sehtest_marks && Object.keys(r.sehtest_marks).length) || !!r.sehtest_flow || !!r.sehtest_id_doc || !!r.sehtest_id_no || !!r.sehtest_aid_kind;
-  const stRunLabel = r => r.sehtest_passed != null ? "Protokoll öffnen" : stStarted(r) ? "Sehtest weitermachen" : "Sehtest durchführen";
+  const stRunLabel = r => r.sehtest_passed === false ? "✗ Nicht bestanden · Protokoll öffnen" : r.sehtest_passed != null ? "Protokoll öffnen" : stStarted(r) ? "Sehtest weitermachen" : "Sehtest durchführen";
   // Kurzer Stand und sichtbarer Knopf „Sehtest durchführen“
   function sehtestState(r) {
     if (r.sehtest_void_at) return "";
@@ -2068,6 +2131,7 @@
       .sort((a, b) => b.starts_at.localeCompare(a.starts_at)).slice(0, 60);
     if (!list.length) { $("pay-list").innerHTML = '<p class="muted">Noch keine vergangenen Kurse.</p>'; return; }
     if (!payCourseId || !list.some(c => c.id === payCourseId)) payCourseId = list[0].id;
+    await loadDue(all, list);
     $("pay-course").innerHTML = list.map(c => {
       const n = all.filter(r => r.course_id === c.id && listed(r));
       const open = n.filter(r => !r.payment_method).length;
@@ -2109,6 +2173,65 @@
       ${fees ? `<h3 class="pay-h">Ausfallgebühren</h3>${fees}` : ""}`;
   }
   const withSehtestText = r => (r.package === "komplett" ? "mit Sehtest" : "ohne Sehtest");
+  // ---------- Oben: alle noch nicht bezahlten Kursgebühren aus allen Kursen, mit einem Tipp erledigt ----------
+  // „✓ Geld eingegangen“ setzt die Rechnung auf bezahlt (fehlt sie, wird sie mit Nummer erstellt), „Kulanz“ verzichtet mit Grund.
+  let dueRegs = [], dueInvs = [];
+  const courseBill = (r, invs) => invs.find(i => i.registration_id === r.id && i.type === "rechnung" && i.status !== "storniert" && !String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr"));
+  async function loadDue(all, list) {
+    const ids = new Set(list.map(c => c.id)), byId = Object.fromEntries(list.map(c => [c.id, c]));
+    const regsAll = all.filter(r => ids.has(r.course_id) && listed(r));
+    dueInvs = regsAll.length ? await db.invoicesForRegistrations(regsAll.map(r => r.id)).catch(() => []) : [];
+    dueRegs = regsAll.filter(r => !isPaid(r, dueInvs) && billState(r, dueInvs) !== "verzichtet")
+      .sort((a, b) => byId[a.course_id].starts_at.localeCompare(byId[b.course_id].starts_at) || byName(a, b));
+    const sum = dueRegs.reduce((k, r) => k + priceOf(r), 0);
+    $("pay-due").innerHTML = dueRegs.length ? `<section class="pay-due"><h3 class="pay-h" style="margin-top:0">Noch nicht bezahlt – alle Kurse (${dueRegs.length} · ${eur(sum)})</h3>
+      <div class="field" style="margin:0 0 8px"><input id="pay-due-q" type="search" placeholder="Name suchen …" autocomplete="off"></div>
+      ${dueRegs.map(r => { const inv = courseBill(r, dueInvs); return `<div class="pay-card is-open" data-due="${r.id}" data-q="${esc(`${r.first_name} ${r.last_name}`.toLowerCase())}">
+        <div class="pay-who"><strong>${esc(r.last_name)}, ${esc(r.first_name)}</strong>
+          <span class="pay-info">Kurs ${shortDay(byId[r.course_id].starts_at)} · ${r.payment_method ? esc(payLabel(r.payment_method)) : "noch keine Zahlart"}${inv ? ` · Rechnung ${esc(inv.number || "Entwurf")}` : ""}</span>
+          <span class="att-btns" style="margin-top:6px"><button class="btn btn-sm" type="button" data-due-paid>✓ Geld eingegangen</button><button class="btn btn-sm btn-ghost" type="button" data-due-waive>Kulanz / verzichten</button></span></div>
+        <div class="pay-amount"><b>${eur(priceOf(r))}</b><span class="chip no">offen</span></div></div>`; }).join("")}</section>`
+      : '<p class="pay-due-ok">✓ Alle Kursgebühren bezahlt.</p>';
+  }
+  // Fehlt der Beleg noch, wird er jetzt erstellt (Zahlart Überweisung, falls keine gewählt) – dann bezahlt bzw. verzichtet
+  async function dueBill(r) {
+    let inv = courseBill(r, dueInvs);
+    if (!inv && r.payment_method === "bar") return null; // bar = Quittung, gilt als bezahlt
+    if (!inv) {
+      const patch = { payment_method: r.payment_method || "ueberweisung", on_list: true };
+      if (patch.payment_method !== r.payment_method) await db.updateRegistration(r.id, patch);
+      await autoBill({ ...r, ...patch, payment_method: patch.payment_method === "paypal" ? "ueberweisung" : patch.payment_method });
+      inv = courseBill(r, await db.invoicesForRegistrations([r.id]));
+    }
+    return inv;
+  }
+  $("pay-due").addEventListener("input", ev => {
+    if (ev.target.id !== "pay-due-q") return;
+    const words = ev.target.value.toLowerCase().split(/\s+/).filter(Boolean);
+    $("pay-due").querySelectorAll("[data-due]").forEach(el => { el.hidden = !words.every(w => el.dataset.q.includes(w)); });
+  });
+  $("pay-due").addEventListener("click", async ev => {
+    const b = ev.target.closest("[data-due-paid], [data-due-waive]");
+    if (!b) return;
+    const r = dueRegs.find(x => x.id === b.closest("[data-due]").dataset.due);
+    if (!r) return;
+    $("pay-error").textContent = "";
+    b.disabled = true;
+    try {
+      if (b.hasAttribute("data-due-paid")) {
+        if (!confirm(`Geld von ${r.first_name} ${r.last_name} (${eur(priceOf(r))}) eingegangen?`)) return;
+        const inv = await dueBill(r);
+        if (inv) await db.setInvoiceStatus(inv.id, "bezahlt");
+        else if (!r.payment_method) await db.updateRegistration(r.id, { payment_method: "ueberweisung" });
+      } else {
+        const inv = await dueBill(r);
+        if (!inv) throw new Error("Bar bezahlt – hier gibt es nichts zu verzichten.");
+        await waiveAsk(inv);
+      }
+      await loadPayments();
+    } catch (e) { $("pay-error").textContent = e.message; }
+    finally { b.disabled = false; }
+  });
   $("pay-course").addEventListener("change", () => { payCourseId = $("pay-course").value; loadPayments().catch(e => { $("pay-error").textContent = e.message; }); });
   $("pay-open").addEventListener("change", () => loadPayments().catch(e => { $("pay-error").textContent = e.message; }));
 
@@ -2125,6 +2248,7 @@
     // Bescheinigung: ein Tipp genügt
     if (r.sehtest_passed === true && r.sehtest_nr && !r.sehtest_void_at)
       chips.push(`<button class="chip-btn ${r.sehtest_issued_at ? "on" : ""}" type="button" data-st-issued aria-pressed="${!!r.sehtest_issued_at}">📄 ${r.sehtest_issued_at ? "Sehtest-Bescheinigung geschrieben ✓" : "Sehtest-Bescheinigung schreiben ›"}</button>`);
+    chips.push(ehBtn(r));
     return `<div class="att-chips">${chips.join("")}</div>`;
   }
   function attRow(r) {
@@ -2193,7 +2317,7 @@
       ${late ? "" : qrHere(r) ? '<div class="att-btns"><span class="chip ok">✓ da – selbst eingetragen und unterschrieben (QR-Code)</span></div>' : `<div class="att-btns">
         <button class="btn btn-sm btn-ghost att-btn ${r.status === "teilgenommen" ? "on-yes" : ""}" type="button" data-mark="teilgenommen" aria-pressed="${r.status === "teilgenommen"}">✓ Da</button>
         <button class="btn btn-sm btn-ghost att-btn ${r.status === "nicht_erschienen" ? "on-no" : ""}" type="button" data-mark="nicht_erschienen" aria-pressed="${r.status === "nicht_erschienen"}">✗ Nicht da</button></div>`}
-      ${away ? `<div class="att-fee">${feeControls(r)}</div><div class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-att-free style="color:var(--danger)">Rechtzeitig abgesagt – ohne Gebühr löschen</button></div>` : pkgRow(r)}
+      ${away ? `<div class="att-fee">${feeControls(r)}</div><div class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-att-free style="color:var(--danger)">Rechtzeitig abgesagt – ohne Gebühr löschen</button></div>` : pkgRow(r) + (ehBtn(r) ? `<div class="att-chips">${ehBtn(r)}</div>` : "")}
       ${away ? "" : `<details class="att-more" data-more="${r.id}" ${attMoreOpen.has(r.id) ? "open" : ""}><summary class="small">Daten ändern, löschen …</summary>
         ${qrHere(r) ? '<div class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-mark="nicht_erschienen">Doch nicht da</button></div>' : ""}
         <div class="att-btns"><button class="btn btn-sm" type="button" data-reg-edit>✎ Daten ändern (Name, Adresse, Geburtsdatum …)</button><button class="btn btn-sm btn-ghost" type="button" data-att-del style="color:var(--danger)">✕ Schüler komplett löschen (z. B. doppelt eingetragen)</button></div></details>`}
@@ -2592,6 +2716,7 @@
     if (r && ev.target.closest("[data-st-again]")) return againSehtest(r, loadCourses).catch(e => { errBox.textContent = e.message; });
     if (r && ev.target.closest("[data-st-nr]")) return changeNr(r).then(loadCourses).catch(e => { errBox.textContent = e.message; });
     if (r && ev.target.closest("[data-st-issued]")) return toggleIssued(r).then(loadCourses).catch(e => { errBox.textContent = e.message; });
+    if (r && ev.target.closest("[data-eh-cert]")) return toggleEh(r).then(loadCourses).catch(e => { errBox.textContent = e.message; });
     if (r && ev.target.closest("[data-st-void]")) return voidAsk(r).then(loadCourses).catch(e => { errBox.textContent = e.message; });
     const stBtn = ev.target.closest("[data-st]");
     if (r && stBtn) {
@@ -4024,11 +4149,15 @@
     } catch (e) { /* Vermerk nicht kritisch */ }
   }
 
-  async function runDoc(kind, people, course = current, showError = msg => { $("doc-error").textContent = msg; }) {
+  async function runDoc(kind, people, course = current, showError = msg => { $("doc-error").textContent = msg; }, noAsk) {
     showError("");
     if (!people.length) { showError("Es gibt keine angemeldeten Teilnehmer."); return; }
     const win = openTab();
-    try { await makeDoc(kind, people, course, win); }
+    try {
+      await makeDoc(kind, people, course, win);
+      // Bescheinigungen gedruckt → kurz nachfragen, ob sie geschrieben sind, und abhaken
+      if (!noAsk && (kind === "bescheinigung" || kind === "alles") && !document.querySelector("dialog[open]")) setTimeout(() => ehAsk(people, false), 600);
+    }
     catch (e) { if (win) win.close(); showError(e.message); }
   }
 
