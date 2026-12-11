@@ -606,11 +606,17 @@
     addCourse = c; addId = null; editReg = null;
     regDialogMode(false);
     $("reg-form").reset(); $("rd-error").textContent = ""; $("rd-idinfo").innerHTML = "";
-    $("rd-course").textContent = `Kurs: ${dayText(c.starts_at)} · ${c.location}`;
-    // Am Kurstag oder danach: gleich als „da“ eintragen
-    const started = localDate(new Date(c.starts_at)) <= localDate(new Date());
-    $("rd-here-box").classList.toggle("hidden", !started);
-    $("rd-here").checked = started;
+    // Kurstag frei wählbar: der Schüler kommt in diesen Kurs (Datenblatt, Bescheinigung, Teilnehmerliste mit diesem Datum)
+    const from = localDate(new Date(Date.now() - 365 * 864e5));
+    const pick = courses.filter(x => x.status !== "abgesagt" && (x.id === c.id || dayOf(x.starts_at) >= from)).sort((a, b) => b.starts_at.localeCompare(a.starts_at));
+    $("rd-course").innerHTML = `<label for="rd-pick">Kurstag</label> <select id="rd-pick" style="max-width:100%">${pick.map(x => `<option value="${x.id}"${x.id === c.id ? " selected" : ""}>${dayText(x.starts_at)} · ${esc(x.location)}</option>`).join("")}</select>`;
+    const here = () => {
+      const k = courses.find(x => x.id === $("rd-pick").value) || c, started = localDate(new Date(k.starts_at)) <= localDate(new Date());
+      $("rd-here-box").classList.toggle("hidden", !started);
+      $("rd-here").checked = started;
+    };
+    $("rd-pick").onchange = here;
+    here();
     rdlg.showModal();
   }
   $("p-add").onclick = () => openAdd(current);
@@ -642,7 +648,7 @@
       return;
     }
     try {
-      const c = addCourse || current;
+      const c = ($("rd-pick") && courses.find(x => x.id === $("rd-pick").value)) || addCourse || current;
       const row = await db.addRegistration({
         course_id: c.id,
         first_name: $("rd-first").value.trim(), last_name: $("rd-last").value.trim(),
@@ -820,6 +826,7 @@
         <div class="field"><label for="cap-date">Kursdatum</label><input type="date" id="cap-date"></div>
         <div class="field"><label for="cap-loc">Ort</label><input id="cap-loc" list="loc-list" autocomplete="off"></div>
       </div>
+      <div class="field hidden" id="cap-prev-box"><label for="cap-prev">An diesem Tag war kein Kurs – Schüler kommt in diesen Kurs:</label><select id="cap-prev"></select></div>
       <p class="small" id="cap-course-info"></p>
       <button class="btn btn-sm btn-outline hidden" type="button" id="cap-qr" style="margin-bottom:10px">QR-Code: Schüler tragen sich selbst ein</button>
       <div class="cap-grid hidden" id="cap-times">
@@ -844,6 +851,7 @@
     d.addEventListener("close", () => { if (cap && cap.done.length) loadCourses().catch(() => {}); });
     $("cap-date").addEventListener("change", capCourseInfo);
     $("cap-loc").addEventListener("input", capCourseInfo);
+    $("cap-prev").addEventListener("change", capCourseInfo);
     $("cap-read").onclick = () => pickPhoto(async file => {
       const btn = $("cap-read");
       btn.disabled = true; btn.textContent = "⏳ Foto wird gelesen …";
@@ -921,17 +929,35 @@
     } catch (e) { return file; }
   }
   const capDay = c => localDate(new Date(c.starts_at));
-  function capCourse() {
+  function capSame() {
     const day = $("cap-date").value, loc = $("cap-loc").value.trim().toLowerCase();
     const same = courses.filter(c => capDay(c) === day && c.status !== "abgesagt");
     return same.find(c => c.location.toLowerCase() === loc) || (!loc && same[0]) || null;
   }
+  // Nachtragen für einen vergangenen Tag ohne Kurs: der Schüler kommt in den Kurs davor (oder einen gewählten)
+  function capCourse() {
+    const c = capSame();
+    if (c) return c;
+    const sel = $("cap-prev");
+    if (sel && !sel.closest(".hidden") && sel.value && sel.value !== "neu") return courses.find(x => x.id === sel.value) || null;
+    return null;
+  }
   function capCourseInfo() {
-    const c = capCourse(), day = $("cap-date").value;
+    const day = $("cap-date").value, box = $("cap-prev-box");
+    const past = !capSame() && day && day < localDate(new Date());
+    box.classList.toggle("hidden", !past);
+    if (past) {
+      const before = courses.filter(x => x.status !== "abgesagt" && capDay(x) < day).sort((a, b) => b.starts_at.localeCompare(a.starts_at)).slice(0, 30);
+      const keep = $("cap-prev").dataset.day === day ? $("cap-prev").value : "";
+      $("cap-prev").innerHTML = before.map(x => `<option value="${x.id}">${dayText(x.starts_at)} · ${esc(x.location)}</option>`).join("") + '<option value="neu">Neuen Kurs an diesem Tag anlegen</option>';
+      $("cap-prev").dataset.day = day;
+      if (keep) $("cap-prev").value = keep;
+    }
+    const c = capCourse();
     $("cap-times").classList.toggle("hidden", Boolean(c));
     $("cap-qr").classList.toggle("hidden", !c);
     $("cap-here-box").classList.toggle("hidden", !day || day > localDate(new Date()));
-    if (c) { $("cap-course-info").innerHTML = `✓ Kurs vorhanden: <strong>${fmtRange(c.starts_at, c.ends_at)} · ${esc(c.location)}</strong>`; return; }
+    if (c) { $("cap-course-info").innerHTML = `✓ Kurs: <strong>${dayText(c.starts_at)}, ${fmtRange(c.starts_at, c.ends_at)} · ${esc(c.location)}</strong>`; return; }
     const l = qList.find(x => x.name.toLowerCase() === $("cap-loc").value.trim().toLowerCase());
     if (l && !$("cap-start").dataset.touched) { $("cap-start").value = l.start || "10:00"; $("cap-end").value = l.end || "17:30"; }
     $("cap-course-info").textContent = "An diesem Tag gibt es hier noch keinen Kurs. Er wird beim ersten Speichern angelegt.";
@@ -2040,7 +2066,7 @@
   });
   // Auf der Teilnehmerliste + Zahlart gewählt → sofort der passende Beleg mit fortlaufender Nummer:
   // bar → Quittung, PayPal/Überweisung → Rechnung (PayPal gleich bezahlt, Überweisung offen bis das Geld da ist).
-  async function autoBill(r) {
+  async function autoBill(r, show) {
     try {
       if (!r.on_list || !r.payment_method || r.payment_method === OWN || r.status === "storniert" || r.status === "nicht_erschienen") return;
       const c = attById[r.course_id] || courses.find(x => x.id === r.course_id);
@@ -2053,6 +2079,7 @@
       if (!inv || inv.draft) return;
       if (r.payment_method === "paypal" && inv.status === "offen") await db.setInvoiceStatus(inv.id, "bezahlt");
       await db.markInvoicesPrinted([inv.id]);
+      if (show) await billOpen({ ...inv, status: r.payment_method === "paypal" ? "bezahlt" : inv.status }, r);
     } catch (e) { /* Beleg lässt sich auch später über „📄 Quittung/Rechnung“ erstellen */ }
   }
   async function payClick(ev, r) {
@@ -2065,11 +2092,11 @@
       if (method === "paypal" || method === "ueberweisung") patch.on_list = true;   // nachweisbar → automatisch auf die Teilnehmerliste
       if (method === OWN) patch.on_list = false;                                     // PayPal privat → nicht auf die Liste
       await db.updateRegistration(r.id, patch);
-      await autoBill({ ...r, ...patch });
+      await autoBill({ ...r, ...patch }, true);
       return true;
     }
     const box = ev.target.closest("[data-onlist]");
-    if (box) { await db.updateRegistration(r.id, { on_list: box.checked }); await autoBill({ ...r, on_list: box.checked }); return true; }
+    if (box) { await db.updateRegistration(r.id, { on_list: box.checked }); await autoBill({ ...r, on_list: box.checked }, true); return true; }
     return false;
   }
   const sehtestQuick = r => payRow(r) + `<div class="att-btns st-quick"><button class="btn btn-sm" type="button" data-st-run>${stRunLabel(r)}</button>${sehtestState(r) ? `<span class="small">Sehtest: <strong>${sehtestState(r)}</strong></span>${issuedTag(r)}${issuedBtn(r)}` : ""}<button class="btn btn-sm btn-ghost" type="button" data-st-print>Protokoll</button>${r.sehtest_nr ? '<button class="btn btn-sm btn-ghost" type="button" data-st-again>Neuer Sehtest (neue Nr.)</button>' : ""}</div>`;
@@ -3901,10 +3928,16 @@
     $("pd-send").disabled = true;
     $("pd-send").textContent = "Wird gesendet …";
     try {
+      const file = pd.mail.file ? new File([pd.mail.file], pd.file.name, { type: "application/pdf" }) : pd.file;
       const res = await db.sendInvoiceMail({
         invoice_id: pd.mail.invoice_id, to: m.to, subject: m.subject, text: m.body,
-        filename: pd.file.name, pdfBase64: await toBase64(pd.file)
+        filename: pd.file.name, pdfBase64: await toBase64(file)
       });
+      // Quittung/Rechnung eines Schülers per E-Mail gesendet → er gehört auf die Teilnehmerliste (zählt bei den Einnahmen)
+      if (pd.mail.registration_id) {
+        const reg = (await db.listAllRegistrations()).find(x => x.id === pd.mail.registration_id);
+        if (reg && !reg.on_list && reg.payment_method !== OWN) await db.updateRegistration(reg.id, { on_list: true }).catch(() => {});
+      }
       $("pd-status").className = "small";
       $("pd-status").style.color = "var(--aid-dark)";
       $("pd-status").textContent = res && res.demo ? `Demo: Versand an ${m.to} wurde nur vermerkt.` : `Gesendet an ${m.to} ✓ – beim Schüler als „Rechnung per E-Mail gesendet“ vermerkt.`;
@@ -3974,7 +4007,8 @@
     const bytes = inv.type === "quittung"
       ? await receiptPdf([inv], true)
       : await EHFYDocs.invoice(inv, await issuer(true), loadFont, cfg.documents.paymentDays);
-    pdfDialog(bytes, `${inv.type === "quittung" ? "Quittung" : "Rechnung"}_${inv.number}.pdf`, billMail(inv));
+    pdfDialog(bytes, `${inv.type === "quittung" ? "Quittung" : "Rechnung"}_${inv.number}.pdf`,
+      { ...billMail(inv), registration_id: String(inv.items?.[0]?.text || "").startsWith("Ausfallgebühr") ? null : inv.registration_id });
     companyChooser(inv);
   }
   // Rechnung an Schüler oder Betrieb (Firma zahlt). Gleiche Nummer; nur der Empfänger wird umgestellt.
@@ -4041,6 +4075,7 @@
         const bytes = await EHFYDocs.invoice(cur, await issuer(true), loadFont, cfg.documents.paymentDays);
         URL.revokeObjectURL(pd.url);
         pd.file = new File([bytes], pd.file.name, { type: "application/pdf" });
+        if (pd.mail) pd.mail.file = null;
         pd.url = URL.createObjectURL(pd.file);
         $("pd-open").href = pd.url; $("pd-download").href = pd.url;
         const m = billMail(cur);
@@ -4182,8 +4217,22 @@
         return;
       }
     }
+    // Werden dabei neue Belege mit Nummer erstellt? Erst bestätigen.
+    if (type) {
+      const fresh = people.filter(r => !has(r) && billable(r, type));
+      const L = type === "rechnung" ? "Rechnung" : "Quittung";
+      if (fresh.length && !confirm(`${fresh.length === 1 ? `1 ${L}` : `${fresh.length} ${L}en`} jetzt mit fester Nummer erstellen?\n${fresh.slice(0, 12).map(r => `· ${r.last_name}, ${r.first_name}`).join("\n")}${fresh.length > 12 ? "\n…" : ""}`)) {
+        if (win && !win.closed) win.close();
+        return;
+      }
+    }
     const bytes = await build(false);
     if (type) await markPrinted(type, people);
+    // Einzelner Beleg: drucken oder per E-Mail senden
+    if (type && kind !== "alles" && people.length === 1) {
+      const inv = (await db.invoicesForRegistrations([people[0].id])).find(i => i.type === type && i.status !== "storniert" && !i.draft && !String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr"));
+      if (inv) { if (win && !win.closed) win.close(); return billOpen(inv, people[0]); }
+    }
     showPdf(bytes, name, win);
   }
   // Je Schüler: Vorschau (ohne Nummer) oder erstellen (Nummer wird vergeben, Beleg steht dann unter „Rechnungen“)
@@ -4194,23 +4243,37 @@
       : billable(r, t) ? `<button class="btn btn-sm" type="button" data-bill="make" data-bill-type="${t}">📄 ${L}</button>`
       : `<button class="btn btn-sm btn-ghost" type="button" data-bill="preview" data-bill-type="${t}">${L}-Vorschau</button><button class="btn btn-sm" type="button" data-bill="make" data-bill-type="${t}">${L} erstellen</button>`;
   }).join("");
-  async function billAction(mode, type, r, course, done) {
+  async function billAction(mode, type, r, course, done, sure) {
     await ensurePdf();
     const L = type === "quittung" ? "Quittung" : "Rechnung";
     if (mode === "preview") {
       const b = await docBytes(type, [r], course, false, true, true);
       if (!b) throw new Error(`Für ${r.first_name} ${r.last_name} gibt es keine ${L}.`);
       pdfDialog(b, `${L}_Vorschau_${r.last_name}_${r.first_name}.pdf`, null, {
-        label: `🖨 ${L} erstellen (Nummer wird vergeben${r.on_list ? "" : ", kommt auf die Teilnehmerliste"})`, run: () => billAction("make", type, r, course, done) });
+        label: `🖨 ${L} erstellen (Nummer wird vergeben${r.on_list ? "" : ", kommt auf die Teilnehmerliste"})`, run: () => billAction("make", type, r, course, done, true) });
       $("pd-title").textContent = `${L}-Vorschau – noch keine Nummer`;
       return;
     }
+    // Neuer Beleg: erst bestätigen („erstellen“ vergibt die feste Nummer). Vorhandener: gleich öffnen.
+    const ex = (await db.invoicesForRegistrations([r.id])).find(i => i.registration_id === r.id && i.type === type && i.status !== "storniert" && !i.draft
+      && !String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr"));
+    if (!ex && !sure && !confirm(`${L} für ${r.first_name} ${r.last_name} jetzt erstellen?\n\nSie bekommt eine feste Nummer${r.on_list ? "" : " und der Schüler kommt auf die Teilnehmerliste (zählt bei den Einnahmen)"}. Danach kannst du sie drucken oder per E-Mail senden.`)) return;
     const list = await billsForOne(type, r, course);
     if (!list.length) return;
     await markPrinted(type, [r]);
-    const bytes = type === "quittung" ? await receiptPdf(list) : await EHFYDocs.invoices(list, await issuer(), loadFont, cfg.documents.paymentDays);
-    pdfDialog(bytes, `${L}_${list[0].number}_${r.last_name}_${r.first_name}.pdf`);
+    await billOpen(list[0], r);
     if (done) done();
+  }
+  // Beleg zeigen: drucken (ohne deine Unterschrift) oder per E-Mail senden (mit Unterschrift) – jederzeit wieder
+  async function billOpen(inv, r) {
+    await ensurePdf();
+    const L = inv.type === "quittung" ? "Quittung" : "Rechnung", days = cfg.documents.paymentDays;
+    const print = inv.type === "quittung" ? await receiptPdf([inv]) : await EHFYDocs.invoices([inv], await issuer(), loadFont, days);
+    const mailed = inv.type === "quittung" ? await receiptPdf([inv], true) : await EHFYDocs.invoices([inv], await issuer(true), loadFont, days);
+    const m = billMail(inv);
+    pdfDialog(print, `${L}_${inv.number}${r ? `_${r.last_name}_${r.first_name}` : ""}.pdf`, { ...m, to: m.to || (r && r.email) || "", file: mailed, registration_id: inv.registration_id });
+    $("pd-title").textContent = `${L} ${inv.number}: drucken oder per E-Mail senden`;
+    companyChooser(inv);
   }
   // Belege, die gedruckt (geöffnet) werden, bekommen den Vermerk „gedruckt“
   async function markPrinted(type, people) {
