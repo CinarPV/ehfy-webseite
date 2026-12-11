@@ -1419,8 +1419,14 @@
   // ---------- Erste-Hilfe-Bescheinigung geschrieben? Wie beim Sehtest: nachfragen und sichtbar abhaken ----------
   const ehCourse = r => attById[r.course_id] || courses.find(x => x.id === r.course_id);
   const ehDue = r => r.status === "teilgenommen" && !r.sehtest_only && !r.eh_cert_at;
-  // Erinnerung erst, wenn der Kurs vorbei ist
-  const needsEh = r => ehDue(r) && (() => { const c = ehCourse(r); return !!c && new Date(c.ends_at || c.starts_at) <= new Date(); })();
+  // Erinnerung erst, wenn der Kurs vorbei ist – und nur für Kurse der letzten 30 Tage (alte Kurse nie)
+  const needsEh = r => ehDue(r) && (() => { const c = ehCourse(r), end = c && new Date(c.ends_at || c.starts_at); return !!c && end <= new Date() && Date.now() - end < 30 * 864e5; })();
+  // Klick neben das Fenster (auf den abgedunkelten Hintergrund) schließt es
+  const closeOutside = (d, close) => d.addEventListener("click", ev => {
+    if (ev.target !== d) return;
+    const b = d.getBoundingClientRect();
+    if (ev.clientX < b.left || ev.clientX > b.right || ev.clientY < b.top || ev.clientY > b.bottom) close();
+  });
   const ehBtn = r => r.status !== "teilgenommen" || r.sehtest_only ? "" : `<button class="chip-btn ${r.eh_cert_at ? "on" : ""}" type="button" data-eh-cert aria-pressed="${!!r.eh_cert_at}">📄 ${r.eh_cert_at ? "EH-Bescheinigung geschrieben ✓" : "EH-Bescheinigung noch nicht geschrieben ›"}</button>`;
   async function toggleEh(r) {
     if (r.eh_cert_at) {
@@ -1453,6 +1459,7 @@
         }
       });
       d.oncancel = e => { e.preventDefault(); close(); };
+      closeOutside(d, close);
       d.showModal();
     });
   }
@@ -1465,11 +1472,14 @@
     if (d) return d;
     d = document.createElement("dialog");
     d.id = "cert-dialog"; d.className = "qr-dlg";
-    d.innerHTML = `<h3 style="margin:0 0 6px">Bescheinigungen schon geschrieben?</h3>
+    d.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0 0 6px">Bescheinigungen schon geschrieben?</h3>
+      <button class="btn btn-sm btn-ghost" type="button" id="cert-x" aria-label="Schließen">✕ Schließen</button></div>
       <div id="cert-list"></div>
       <div class="btn-row" style="margin-top:12px"><button class="btn btn-ghost" type="button" id="cert-later">Nein, noch nicht</button></div>`;
     document.body.appendChild(d);
     $("cert-later").onclick = () => d.close();
+    $("cert-x").onclick = () => d.close();
+    closeOutside(d, () => d.close());
     $("cert-list").addEventListener("click", async ev => {
       const eh = ev.target.closest("[data-eh-ok]"), ehp = ev.target.closest("[data-eh-pr]");
       if (eh || ehp) {
