@@ -2107,11 +2107,16 @@
     return new Date(courseOf(r).starts_at) - new Date(r.cancelled_at) < cfg.cancelHours * 3600000;
   };
   const absent = r => r.status === "nicht_erschienen" || lateCancel(r);
-  // Anmeldung für den Nachholtermin innerhalb der Frist
-  const followUp = r => attRegs.find(x => x.id !== r.id && x.status !== "storniert" && samePerson(x, r) && courseOf(x)
-    && courseOf(x).starts_at > courseOf(r).starts_at && x.created_at > r.fee_state_at && x.created_at.slice(0, 10) <= r.chance_until);
-  // War diese Anmeldung der Nachholtermin einer zweiten Chance?
-  const chanceBefore = r => attRegs.find(x => x.id !== r.id && x.fee_state === "chance" && samePerson(x, r) && courseOf(x) && followUp(x) && followUp(x).id === r.id);
+  // Nachholtermin einer zweiten Chance: nach dem verpassten Kurs bis zum Fristende angemeldet – für irgendeinen späteren Kurs
+  const followUp = r => !r.chance_until || !courseOf(r) ? null : attRegs.filter(x => x.id !== r.id && x.status !== "storniert" && samePerson(x, r) && courseOf(x)
+    && courseOf(x).starts_at > courseOf(r).starts_at && new Date(x.created_at) >= new Date(courseOf(r).starts_at) && x.created_at.slice(0, 10) <= r.chance_until)
+    .sort((a, b) => courseOf(a).starts_at.localeCompare(courseOf(b).starts_at))[0] || null;
+  // Erster verpasster Kurs zu diesem (zweiten) – egal, in welchem Stand die Gebühr ist
+  const missedBefore = r => r.status !== "nicht_erschienen" ? null : attRegs.find(x => x.id !== r.id && x.chance_until && samePerson(x, r) && courseOf(x) && followUp(x) && followUp(x).id === r.id) || null;
+  // Zweite Chance läuft noch und der Nachholtermin wurde auch verpasst → 2 Ausfallgebühren
+  const chanceBefore = r => { const x = missedBefore(r); return x && x.fee_state === "chance" ? x : null; };
+  // Beide Gebühren laufen gemeinsam (eine Rechnung über 2 × 50 €): der erste Kurs wird nur beim zweiten angezeigt
+  const twinFirst = x => { const f = followUp(x); return !!f && f.status === "nicht_erschienen" && !!x.fee_state && x.fee_state !== "chance" && x.fee_state === f.fee_state; };
 
   function feeControls(r) {
     if (r.fee_state === "rechnung") {
@@ -2124,7 +2129,7 @@
     if (r.fee_state === "unbezahlt") return `<span class="small" style="color:var(--danger)">Ausfallgebühr nicht bezahlt (vermerkt am ${shortDay(r.fee_state_at)})</span>`;
     if (!r.email) return '<span class="small muted">Keine E-Mail hinterlegt</span>';
     const before = chanceBefore(r);
-    if (before) return `<span class="small">Zweite Chance nicht genutzt.</span> <button class="btn btn-sm" type="button" data-fee="both">Rechnungen senden: 2 × ${FEE} €</button>`;
+    if (before) return `<span class="small">Zweite Chance nicht genutzt (auch am ${shortDay(courseOf(r).starts_at)} nicht erschienen).</span> <button class="btn btn-sm" type="button" data-fee="both">Rechnung über 2 Ausfallgebühren senden (${2 * FEE} €)</button>`;
     if (r.fee_state === "chance") return `<span class="small">Zweite Chance gesendet, Frist bis ${shortDay(r.chance_until)}.</span> <button class="btn btn-sm btn-ghost" type="button" data-fee="bill">Rechnung ${FEE} € senden</button>`;
     return `<button class="btn btn-sm" type="button" data-fee="bill">Rechnung ${FEE} € senden</button>
       <button class="btn btn-sm btn-ghost" type="button" data-fee="chance">Zweite Chance senden</button>`;
@@ -2407,8 +2412,8 @@
     const c = courseOf(r), f = followUp(r);
     let info, action = "";
     if (f && f.status === "teilgenommen") { info = `Kurs am ${shortDay(courseOf(f).starts_at)} absolviert.`; action = '<button class="btn btn-sm" type="button" data-fee="waive">Ausfallgebühr gutschreiben</button>'; }
-    else if (f && f.status === "nicht_erschienen") { info = `Auch am ${shortDay(courseOf(f).starts_at)} nicht erschienen. Die Knöpfe stehen bei diesem Kurs.`; }
-    else if (f) { info = `Angemeldet für ${shortDay(courseOf(f).starts_at)}.`; }
+    else if (f && f.status === "nicht_erschienen") { info = `Auch am ${shortDay(courseOf(f).starts_at)} nicht erschienen → 2 Ausfallgebühren.`; action = r.email ? `<button class="btn btn-sm" type="button" data-fee="both">Rechnung über 2 Ausfallgebühren senden (${2 * FEE} €)</button>` : '<span class="small muted">Keine E-Mail hinterlegt</span>'; }
+    else if (f) { info = `Angemeldet für ${shortDay(courseOf(f).starts_at)}.`; action = '<button class="btn btn-sm" type="button" data-fee="came">✓ Ist gekommen</button><button class="btn btn-sm btn-ghost" type="button" data-fee="notcame" style="color:var(--danger)">✗ Nicht gekommen</button>'; }
     else if (localDate(new Date()) > r.chance_until) { info = `Frist am ${shortDay(r.chance_until)} abgelaufen, nicht angemeldet.`; action = `<button class="btn btn-sm" type="button" data-fee="bill">Rechnung ${FEE} € senden</button>`; }
     else { info = `Frist bis ${shortDay(r.chance_until)}.`; }
     return `<div class="att-row" data-att="${r.id}"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)} <span class="small muted">(Kurs ${shortDay(c.starts_at)})</span></div><div class="att-fee"><span class="small">${info}</span> ${action}</div>${feeActs(r, action.includes('data-fee="waive"') ? ["paid", "unpaid", "done"] : ["paid", "waive", "unpaid", "done"])}</div>`;
@@ -2472,22 +2477,24 @@
   function renderFees() {
     const today = localDate(new Date());
     const past = r => courseOf(r) && localDate(new Date(courseOf(r).starts_at)) < today;
-    const notYet = attRegs.filter(r => absent(r) && past(r) && !r.fee_state && !followUpOf(r));
+    // Verpasster Nachholtermin steht bei der laufenden zweiten Chance (ein Knopf für beide), nicht doppelt
+    const notYet = attRegs.filter(r => absent(r) && past(r) && !r.fee_state && !followUpOf(r) && !chanceBefore(r));
     const chances = attRegs.filter(r => r.fee_state === "chance" && courseOf(r));
-    const bills = attRegs.filter(r => r.fee_state === "rechnung" && courseOf(r));
-    const unpaid = attRegs.filter(r => r.fee_state === "unbezahlt" && courseOf(r));
+    const bills = attRegs.filter(r => r.fee_state === "rechnung" && courseOf(r) && !twinFirst(r));
+    const unpaid = attRegs.filter(r => r.fee_state === "unbezahlt" && courseOf(r) && !twinFirst(r));
     const total = notYet.length + chances.length + bills.length;
     feeTotal = total;
     $("nav-more-btn").innerHTML = `<span class="dots" aria-hidden="true">•••</span>Mehr${total ? ` <span class="nav-badge">${total}</span>` : ""}`;
     const tab = document.querySelector('#main-tabs [data-view="gebuehren"]');
     if (tab) tab.innerHTML = `Ausfallgebühren${total ? ` <span class="nav-badge">${total}</span>` : ""}`;
     const byDay = (a, b) => courseOf(b).starts_at.localeCompare(courseOf(a).starts_at);
-    const closed = attRegs.filter(r => ["bezahlt", "erlassen", "erledigt"].includes(r.fee_state) && courseOf(r));
-    const row = (r, inner, keys) => `<div class="att-row" data-att="${r.id}"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)} <span class="small muted">(Kurs ${shortDay(courseOf(r).starts_at)})</span></div><div class="att-fee">${inner}${r.fee_state ? ' <button class="btn btn-sm btn-ghost" type="button" data-mails>✉ Gesendete Schreiben</button>' : ""}</div>${feeActs(r, keys)}</div>`;
+    const closed = attRegs.filter(r => ["bezahlt", "erlassen", "erledigt"].includes(r.fee_state) && courseOf(r) && !twinFirst(r));
+    const twinNote = r => { const x = missedBefore(r); return x && x.fee_state === r.fee_state && r.fee_state ? ` <span class="small muted">+ Kurs ${shortDay(courseOf(x).starts_at)} · 2 Ausfallgebühren (${2 * FEE} €)</span>` : ""; };
+    const row = (r, inner, keys) => `<div class="att-row" data-att="${r.id}"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)} <span class="small muted">(Kurs ${shortDay(courseOf(r).starts_at)})</span>${twinNote(r)}</div><div class="att-fee">${inner}${r.fee_state ? ' <button class="btn btn-sm btn-ghost" type="button" data-mails>✉ Gesendete Schreiben</button>' : ""}</div>${feeActs(r, keys)}</div>`;
     const section = (title, hint, list, html) => `<article class="card att-card" style="margin-bottom:14px"><h3 style="margin-top:0">${title} (${list.length})</h3><p class="small muted" style="margin:0 0 6px">${hint}</p>${list.length ? list.sort(byDay).map(html).join("") : '<p class="small muted">Niemand.</p>'}</article>`;
     $("fee-list").innerHTML =
       section("Rechnung gesendet – Zahlung offen", "Wenn bezahlt ist: „Bezahlt“ drücken. Dann verschwindet die Person aus der Liste, und die Rechnung steht auf bezahlt.", bills,
-        r => row(r, feeControls(r), ["paid", "waive", "tochance", "unpaid", "done"]))
+        r => row(r, feeControls(r), missedBefore(r) ? ["paid", "waive", "unpaid", "done"] : ["paid", "waive", "tochance", "unpaid", "done"]))
       + section("Zweite Chance läuft", "Die Person darf sich innerhalb der Frist für einen neuen Kurs anmelden.", chances, r => chanceRow(r).replace('<div class="att-fee">', `<div class="att-fee">`))
       + section("Nicht erschienen – noch nicht angeschrieben", "Rechnung oder zweite Chance per E-Mail senden. Ohne E-Mail-Adresse: anrufen und danach „Erledigt“.", notYet,
         r => row(r, feeControls(r), ["paid", "waive", "done", "free"]))
@@ -2534,22 +2541,27 @@
   });
 
   const feeDate = r => shortDay(courseOf(r).starts_at);
-  async function sendFeeBill(r) {
+  // first: verpasster erster Kurs bei verpasster zweiter Chance → eine Rechnung über beide Ausfallgebühren
+  async function sendFeeBill(r, first) {
     const service = localDate(new Date(courseOf(r).starts_at));
     const text = `Ausfallgebühr Erste-Hilfe-Kurs am ${feeDate(r)}\nNicht erschienen oder nicht rechtzeitig abgemeldet`;
-    const found = (await db.invoicesForRegistrations([r.id])).find(i => i.type === "rechnung" && String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr"));
+    const items = first ? [{ text: `Ausfallgebühr Erste-Hilfe-Kurs am ${feeDate(first)}\nNicht erschienen, zweite Chance nicht genutzt`, qty: 1, price: FEE }, { text: `Ausfallgebühr Erste-Hilfe-Kurs am ${feeDate(r)}\nNachholtermin, nicht erschienen`, qty: 1, price: FEE }]
+      : [{ text, qty: 1, price: FEE }];
+    const found = (await db.invoicesForRegistrations([r.id])).find(i => i.type === "rechnung" && i.status !== "storniert" && String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr"));
     const inv = found || await db.createInvoice({
       type: "rechnung", registration_id: r.id, status: "offen", payment: "ueberweisung",
       issued_on: localDate(new Date()), service_date: service,
       recipient: { name: `${r.first_name} ${r.last_name}`, birth_date: r.birth_date || null, street: r.street || "", zip: r.zip || "", city: r.city || "", email: r.email },
-      items: [{ text, qty: 1, price: FEE }]
+      items
     });
     if (inv.draft) throw new Error("Die Rechnung konnte ohne Internet keine Nummer bekommen.");
     const days = cfg.documents.paymentDays;
     const body = [
       `Guten Tag ${r.first_name} ${r.last_name},`, "",
-      `Sie waren für den Erste-Hilfe-Kurs am ${feeDate(r)} angemeldet, sind aber nicht erschienen oder haben sich nicht mindestens ${cfg.cancelHours} Stunden vorher abgemeldet.`, "",
-      `Die Teilnehmerzahl unserer Kurse ist begrenzt. Ihr Platz war für Sie reserviert, und gegebenenfalls mussten wir andere Interessenten abweisen. Dadurch ist uns ein Nachteil entstanden. Die Ausfallgebühr von ${FEE},00 € fällt deshalb unabhängig vom Grund an, auch bei Krankheit.`, "",
+      first
+        ? `Sie waren für den Erste-Hilfe-Kurs am ${feeDate(first)} angemeldet und sind nicht erschienen. Wir haben Ihnen eine zweite Chance gegeben; zum Nachholtermin am ${feeDate(r)} sind Sie ebenfalls nicht erschienen. Wie angekündigt, fällt die Ausfallgebühr deshalb für beide Termine an (2 × ${FEE},00 € = ${2 * FEE},00 €).`
+        : `Sie waren für den Erste-Hilfe-Kurs am ${feeDate(r)} angemeldet, sind aber nicht erschienen oder haben sich nicht mindestens ${cfg.cancelHours} Stunden vorher abgemeldet.`, "",
+      `Die Teilnehmerzahl unserer Kurse ist begrenzt. Ihr Platz war für Sie reserviert, und gegebenenfalls mussten wir andere Interessenten abweisen. Dadurch ist uns ein Nachteil entstanden. Die Ausfallgebühr von ${FEE},00 € je Termin fällt deshalb unabhängig vom Grund an, auch bei Krankheit.`, "",
       `Bitte bezahlen Sie die beigefügte Rechnung Nr. ${inv.number} innerhalb von ${days} Tagen per PayPal an ${cfg.issuer.paypal}.`, "",
       "Sollte die Zahlung nicht fristgerecht eingehen, behalten wir uns vor, rechtliche Schritte einzuleiten. Dadurch können weitere Kosten entstehen.", "",
       "Diese Rechnung wurde maschinell erstellt und ist mit der eingefügten digitalen Unterschrift gültig.", "",
@@ -2559,10 +2571,12 @@
     const filename = `Rechnung_${inv.number}.pdf`;
     await db.sendInvoiceMail({
       invoice_id: inv.id, registration_id: r.id, kind: "Rechnung Ausfallgebühr", person: `${r.first_name} ${r.last_name}`,
-      to: r.email, subject: `Rechnung ${inv.number} – Ausfallgebühr Erste-Hilfe-Kurs am ${feeDate(r)}`, text: body,
+      to: r.email, subject: `Rechnung ${inv.number} – ${first ? `Ausfallgebühren Erste-Hilfe-Kurse am ${feeDate(first)} und ${feeDate(r)}` : `Ausfallgebühr Erste-Hilfe-Kurs am ${feeDate(r)}`}`, text: body,
       filename, pdfBase64: await toBase64(new File([bytes], filename, { type: "application/pdf" }))
     });
-    await db.updateRegistration(r.id, { fee_state: "rechnung", fee_state_at: new Date().toISOString() });
+    const now = new Date().toISOString();
+    await db.updateRegistration(r.id, { fee_state: "rechnung", fee_state_at: now });
+    if (first) await db.updateRegistration(first.id, { fee_state: "rechnung", fee_state_at: now });
   }
   async function sendChance(r, afterBill) {
     const until = new Date(); until.setDate(until.getDate() + 7);
@@ -2590,6 +2604,20 @@
     const btn = mark || fee;
     btn.disabled = true;
     try {
+      if (fee && (fee.dataset.fee === "came" || fee.dataset.fee === "notcame")) {
+        const f = followUp(r);
+        if (!f) throw new Error("Nachholtermin nicht gefunden.");
+        if (fee.dataset.fee === "came") {
+          if (!confirm(`${r.first_name} ${r.last_name} ist am ${feeDate(f)} gekommen? Die Ausfallgebühr für den ${feeDate(r)} wird gutgeschrieben.`)) return true;
+          await db.updateRegistration(f.id, { status: "teilgenommen" });
+          await db.updateRegistration(r.id, { fee_state: "erlassen", fee_state_at: new Date().toISOString() });
+        } else {
+          if (!confirm(`${r.first_name} ${r.last_name} ist am ${feeDate(f)} auch nicht gekommen? Dann fallen 2 Ausfallgebühren an.`)) return true;
+          await db.updateRegistration(f.id, { status: "nicht_erschienen" });
+        }
+        await loadCourses();
+        return true;
+      }
       if (mark) {
         const value = r.status === mark.dataset.mark ? "angemeldet" : mark.dataset.mark;
         await db.updateRegistration(r.id, { status: value });
@@ -2632,12 +2660,22 @@
           if (!confirm(`Zweite Chance per E-Mail an ${r.email} senden?`)) return true;
           await sendChance(r);
         } else if (fee.dataset.fee === "both") {
-          if (!confirm(`Zwei Rechnungen über je ${FEE} € an ${r.email} senden?`)) return true;
-          await sendFeeBill(chanceBefore(r));
-          await sendFeeBill(r);
+          // Von der zweiten Chance (erster Kurs) oder vom verpassten Nachholtermin aus
+          const first = chanceBefore(r) || r, second = chanceBefore(r) ? r : followUp(r);
+          if (!second) throw new Error("Nachholtermin nicht gefunden.");
+          if (!confirm(`Eine Rechnung über 2 Ausfallgebühren (${2 * FEE} €) an ${second.email || first.email} senden?\nKurs ${feeDate(first)} und Nachholtermin ${feeDate(second)}.`)) return true;
+          await sendFeeBill({ ...second, email: second.email || first.email }, first);
         } else {
           if (!confirm(`Rechnung über ${FEE} € an ${r.email} senden?`)) return true;
           await sendFeeBill(r);
+        }
+      }
+      // Zwei Ausfallgebühren mit einer Rechnung: der erste Kurs geht immer mit
+      if (fee && ["paid", "unpaid", "done", "waive", "reopen"].includes(fee.dataset.fee)) {
+        const x = missedBefore(r);
+        if (x && x.fee_state && x.fee_state !== "chance" && x.fee_state === r.fee_state) {
+          const now = (await db.listAllRegistrations()).find(y => y.id === r.id);
+          if (now) await db.updateRegistration(x.id, { fee_state: now.fee_state, fee_state_at: now.fee_state_at });
         }
       }
       await loadCourses();
