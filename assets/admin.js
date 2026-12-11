@@ -2411,8 +2411,19 @@
     else if (f) { info = `Angemeldet für ${shortDay(courseOf(f).starts_at)}.`; }
     else if (localDate(new Date()) > r.chance_until) { info = `Frist am ${shortDay(r.chance_until)} abgelaufen, nicht angemeldet.`; action = `<button class="btn btn-sm" type="button" data-fee="bill">Rechnung ${FEE} € senden</button>`; }
     else { info = `Frist bis ${shortDay(r.chance_until)}.`; }
-    return `<div class="att-row" data-att="${r.id}"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)} <span class="small muted">(Kurs ${shortDay(c.starts_at)})</span></div><div class="att-fee"><span class="small">${info}</span> ${action}</div></div>`;
+    return `<div class="att-row" data-att="${r.id}"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)} <span class="small muted">(Kurs ${shortDay(c.starts_at)})</span></div><div class="att-fee"><span class="small">${info}</span> ${action}</div>${feeActs(r, action.includes('data-fee="waive"') ? ["paid", "unpaid", "done"] : ["paid", "waive", "unpaid", "done"])}</div>`;
   }
+  // Alle Knöpfe zum Klären einer Ausfallgebühr in einer Leiste (je nach Stand die passenden)
+  const FEE_BTN = {
+    paid: '<button class="btn btn-sm" type="button" data-fee="paid">✓ Bezahlt</button>',
+    waive: '<button class="btn btn-sm btn-ghost" type="button" data-fee="waive">Kulanz – gutschreiben</button>',
+    unpaid: '<button class="btn btn-sm btn-ghost" type="button" data-fee="unpaid" style="color:var(--danger)">✗ Nicht bezahlt</button>',
+    done: '<button class="btn btn-sm btn-ghost" type="button" data-fee="done">Erledigt, aus der Liste</button>',
+    tochance: '<button class="btn btn-sm btn-ghost" type="button" data-fee="tochance">Auf zweite Chance umstellen</button>',
+    reopen: '<button class="btn btn-sm btn-ghost" type="button" data-fee="reopen">↺ Wieder offen</button>',
+    free: '<button class="btn btn-sm btn-ghost" type="button" data-att-free style="color:var(--danger)">Rechtzeitig abgesagt – ohne Gebühr löschen</button>'
+  };
+  const feeActs = (r, keys) => `<div class="att-btns fee-acts" style="margin-top:6px">${keys.map(k => FEE_BTN[k]).join("")}</div>`;
   async function renderAttendance() {
     // Nicht neu aufbauen, solange du in einem Feld tippst
     if (document.activeElement && document.activeElement.matches("#att-section input[data-discount],#att-section input[data-discount-note]")) return;
@@ -2471,18 +2482,21 @@
     const tab = document.querySelector('#main-tabs [data-view="gebuehren"]');
     if (tab) tab.innerHTML = `Ausfallgebühren${total ? ` <span class="nav-badge">${total}</span>` : ""}`;
     const byDay = (a, b) => courseOf(b).starts_at.localeCompare(courseOf(a).starts_at);
-    const done = '<button class="btn btn-sm btn-ghost" type="button" data-fee="done">Erledigt, aus der Liste</button>';
-    const row = (r, inner) => `<div class="att-row" data-att="${r.id}"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)} <span class="small muted">(Kurs ${shortDay(courseOf(r).starts_at)})</span></div><div class="att-fee">${inner}${r.fee_state ? ' <button class="btn btn-sm btn-ghost" type="button" data-mails>✉ Gesendete Schreiben</button>' : ""}</div></div>`;
+    const closed = attRegs.filter(r => ["bezahlt", "erlassen", "erledigt"].includes(r.fee_state) && courseOf(r));
+    const row = (r, inner, keys) => `<div class="att-row" data-att="${r.id}"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)} <span class="small muted">(Kurs ${shortDay(courseOf(r).starts_at)})</span></div><div class="att-fee">${inner}${r.fee_state ? ' <button class="btn btn-sm btn-ghost" type="button" data-mails>✉ Gesendete Schreiben</button>' : ""}</div>${feeActs(r, keys)}</div>`;
     const section = (title, hint, list, html) => `<article class="card att-card" style="margin-bottom:14px"><h3 style="margin-top:0">${title} (${list.length})</h3><p class="small muted" style="margin:0 0 6px">${hint}</p>${list.length ? list.sort(byDay).map(html).join("") : '<p class="small muted">Niemand.</p>'}</article>`;
     $("fee-list").innerHTML =
       section("Rechnung gesendet – Zahlung offen", "Wenn bezahlt ist: „Bezahlt“ drücken. Dann verschwindet die Person aus der Liste, und die Rechnung steht auf bezahlt.", bills,
-        r => row(r, `${feeControls(r)} <button class="btn btn-sm" type="button" data-fee="paid">✓ Bezahlt</button> <button class="btn btn-sm btn-ghost" type="button" data-fee="tochance">Auf zweite Chance umstellen</button> <button class="btn btn-sm btn-ghost" type="button" data-fee="unpaid" style="color:var(--danger)">✗ Nicht bezahlt</button>`))
+        r => row(r, feeControls(r), ["paid", "waive", "tochance", "unpaid", "done"]))
       + section("Zweite Chance läuft", "Die Person darf sich innerhalb der Frist für einen neuen Kurs anmelden.", chances, r => chanceRow(r).replace('<div class="att-fee">', `<div class="att-fee">`))
       + section("Nicht erschienen – noch nicht angeschrieben", "Rechnung oder zweite Chance per E-Mail senden. Ohne E-Mail-Adresse: anrufen und danach „Erledigt“.", notYet,
-        r => row(r, `${feeControls(r)} ${done} <button class="btn btn-sm btn-ghost" type="button" data-att-free style="color:var(--danger)">Rechtzeitig abgesagt – ohne Gebühr löschen</button>`))
+        r => row(r, feeControls(r), ["paid", "waive", "done", "free"]))
       + `<details class="card att-card" style="margin-bottom:14px"><summary><strong>Nicht bezahlt (${unpaid.length})</strong> <span class="small muted">– aus der Liste genommen, bleibt aber vermerkt</span></summary>
           <p class="small muted" style="margin:6px 0">Meldet sich die Person wieder an, siehst du am Kurstag bei ihr „⚠ Offene Ausfallgebühr“. Dann kannst du das Geld vor Ort kassieren und hier „Doch bezahlt“ drücken.</p>
-          ${unpaid.length ? unpaid.sort(byDay).map(r => row(r, `${feeControls(r)} <button class="btn btn-sm" type="button" data-fee="paid">✓ Doch bezahlt</button>`)).join("") : '<p class="small muted">Niemand.</p>'}</details>`;
+          ${unpaid.length ? unpaid.sort(byDay).map(r => row(r, feeControls(r), ["paid", "waive", "done", "reopen"])).join("") : '<p class="small muted">Niemand.</p>'}</details>
+        <details class="card att-card" style="margin-bottom:14px"><summary><strong>Abgeschlossen (${closed.length})</strong> <span class="small muted">– bezahlt, gutgeschrieben oder erledigt</span></summary>
+          <p class="small muted" style="margin:6px 0">Versehentlich abgehakt? „↺ Wieder offen“ holt die Person zurück in die offene Liste.</p>
+          ${closed.length ? closed.sort(byDay).slice(0, 60).map(r => row(r, feeControls(r), ["reopen"])).join("") : '<p class="small muted">Niemand.</p>'}</details>`;
   }
   // Wurde für einen Nicht-Erschienenen schon ein Nachholtermin gebucht (ohne zweite Chance)? Dann nicht anmahnen.
   const followUpOf = r => attRegs.find(x => x.id !== r.id && x.status !== "storniert" && samePerson(x, r) && courseOf(x) && courseOf(x).starts_at > courseOf(r).starts_at);
@@ -2593,8 +2607,17 @@
         if (!confirm(`${r.first_name} ${r.last_name} als erledigt aus der Liste nehmen?`)) return true;
         await db.updateRegistration(r.id, { fee_state: "erledigt", fee_state_at: new Date().toISOString() });
       } else if (fee.dataset.fee === "waive") {
-        if (!confirm(`Ausfallgebühr von ${r.first_name} ${r.last_name} gutschreiben?`)) return true;
+        if (!confirm(`Ausfallgebühr von ${r.first_name} ${r.last_name} gutschreiben (Kulanz)? Es wird nichts mehr verlangt.`)) return true;
         await db.updateRegistration(r.id, { fee_state: "erlassen", fee_state_at: new Date().toISOString() });
+        // Offene Rechnung über die Ausfallgebühr: als „verzichtet“ vermerken (Nummer bleibt)
+        for (const inv of await db.invoicesForRegistrations([r.id])) {
+          if (inv.type === "rechnung" && inv.status === "offen" && String(inv.items?.[0]?.text || "").startsWith("Ausfallgebühr")) await db.waiveInvoice(inv.id, "Kulanz (Ausfallgebühr gutgeschrieben)");
+        }
+      } else if (fee.dataset.fee === "reopen") {
+        if (!confirm(`${r.first_name} ${r.last_name} wieder in die offene Liste holen?`)) return true;
+        const bill = (await db.invoicesForRegistrations([r.id])).find(i => i.type === "rechnung" && i.status !== "storniert" && String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr"));
+        if (bill && bill.status !== "offen") await db.setInvoiceStatus(bill.id, "offen");
+        await db.updateRegistration(r.id, bill ? { fee_state: "rechnung", fee_state_at: new Date().toISOString() } : { fee_state: null, fee_state_at: null });
       } else {
         if (!db.isOnline()) throw new Error("Zum Senden braucht es Internet.");
         await ensurePdf();
