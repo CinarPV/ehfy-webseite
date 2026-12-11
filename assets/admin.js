@@ -1843,7 +1843,7 @@
         if (r.payment_method === OWN) patch.on_list = false;
         await db.updateRegistration(r.id, patch);
         Object.assign(r, patch);
-        autoBill({ ...r });
+        // Beleg mit Nummer erst über „erstellen“ (keine Nummer ohne deine Bestätigung)
       } catch (err) { $("sd-error").textContent = err.message; }
     };
     $("sd-idinfo").innerHTML = "";
@@ -2066,7 +2066,10 @@
   });
   // Auf der Teilnehmerliste + Zahlart gewählt → sofort der passende Beleg mit fortlaufender Nummer:
   // bar → Quittung, PayPal/Überweisung → Rechnung (PayPal gleich bezahlt, Überweisung offen bis das Geld da ist).
-  async function autoBill(r, show) {
+  // Beleg mit Nummer nur nach deiner Bestätigung: mode "ask" fragt erst, "sure" = schon bestätigt, sonst nichts
+  async function autoBill(r, mode) {
+    if (mode !== "ask" && mode !== "sure") return;
+    const show = mode === "ask";
     try {
       if (!r.on_list || !r.payment_method || r.payment_method === OWN || r.status === "storniert" || r.status === "nicht_erschienen") return;
       const c = attById[r.course_id] || courses.find(x => x.id === r.course_id);
@@ -2075,6 +2078,7 @@
       if (ex.some(i => i.registration_id === r.id && i.status !== "storniert" && !String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr"))) return;
       await ensurePdf();
       const type = r.payment_method === "bar" ? "quittung" : "rechnung";
+      if (show && !confirm(`${type === "quittung" ? "Quittung" : "Rechnung"} für ${r.first_name} ${r.last_name} jetzt erstellen?\n\nSie bekommt eine feste Nummer. Danach kannst du sie drucken oder per E-Mail senden.\n\n„Abbrechen“: noch keine Nummer – später über „${type === "quittung" ? "Quittung" : "Rechnung"} erstellen“.`)) return;
       const [inv] = await billsFor(type, [r], c, false, true);
       if (!inv || inv.draft) return;
       if (r.payment_method === "paypal" && inv.status === "offen") await db.setInvoiceStatus(inv.id, "bezahlt");
@@ -2092,11 +2096,11 @@
       if (method === "paypal" || method === "ueberweisung") patch.on_list = true;   // nachweisbar → automatisch auf die Teilnehmerliste
       if (method === OWN) patch.on_list = false;                                     // PayPal privat → nicht auf die Liste
       await db.updateRegistration(r.id, patch);
-      await autoBill({ ...r, ...patch }, true);
+      await autoBill({ ...r, ...patch }, "ask");
       return true;
     }
     const box = ev.target.closest("[data-onlist]");
-    if (box) { await db.updateRegistration(r.id, { on_list: box.checked }); await autoBill({ ...r, on_list: box.checked }, true); return true; }
+    if (box) { await db.updateRegistration(r.id, { on_list: box.checked }); await autoBill({ ...r, on_list: box.checked }, "ask"); return true; }
     return false;
   }
   const sehtestQuick = r => payRow(r) + `<div class="att-btns st-quick"><button class="btn btn-sm" type="button" data-st-run>${stRunLabel(r)}</button>${sehtestState(r) ? `<span class="small">Sehtest: <strong>${sehtestState(r)}</strong></span>${issuedTag(r)}${issuedBtn(r)}` : ""}<button class="btn btn-sm btn-ghost" type="button" data-st-print>Protokoll</button>${r.sehtest_nr ? '<button class="btn btn-sm btn-ghost" type="button" data-st-again>Neuer Sehtest (neue Nr.)</button>' : ""}</div>`;
@@ -2242,7 +2246,7 @@
     if (!inv) {
       const patch = { payment_method: r.payment_method || "ueberweisung", on_list: true };
       if (patch.payment_method !== r.payment_method) await db.updateRegistration(r.id, patch);
-      await autoBill({ ...r, ...patch, payment_method: patch.payment_method === "paypal" ? "ueberweisung" : patch.payment_method });
+      await autoBill({ ...r, ...patch, payment_method: patch.payment_method === "paypal" ? "ueberweisung" : patch.payment_method }, "sure");
       inv = courseBill(r, await db.invoicesForRegistrations([r.id]));
     }
     return inv;
@@ -2261,11 +2265,12 @@
     b.disabled = true;
     try {
       if (b.hasAttribute("data-due-paid")) {
-        if (!confirm(`Geld von ${r.first_name} ${r.last_name} (${eur(priceOf(r))}) eingegangen?`)) return;
+        if (!confirm(`Geld von ${r.first_name} ${r.last_name} (${eur(priceOf(r))}) eingegangen?${courseBill(r, dueInvs) ? "" : "\n\nDabei wird die Rechnung mit fester Nummer erstellt."}`)) return;
         const inv = await dueBill(r);
         if (inv) await db.setInvoiceStatus(inv.id, "bezahlt");
         else if (!r.payment_method) await db.updateRegistration(r.id, { payment_method: "ueberweisung" });
       } else {
+        if (!courseBill(r, dueInvs) && !confirm(`Für ${r.first_name} ${r.last_name} gibt es noch keine Rechnung. Zum Verzichten wird sie jetzt mit fester Nummer erstellt. Weiter?`)) return;
         const inv = await dueBill(r);
         if (!inv) throw new Error("Bar bezahlt – hier gibt es nichts zu verzichten.");
         await waiveAsk(inv);
@@ -3378,8 +3383,12 @@
     }
     if (!tpl.datenblatt) notes.push("Teilnehmerdatenblätter fehlen: Die Vorlage „Teilnehmerdatenblatt“ ist noch nicht hochgeladen.");
     if (!tpl.bescheinigung) notes.push("Bescheinigungen fehlen: Die Vorlage „Bescheinigung“ ist noch nicht hochgeladen.");
-    // Vorhandene Rechnungen und Quittungen (ohne Unterschrift, wie gedruckt)
-    for (const inv of (data.invoices || []).filter(i => !i.draft && i.number)) {
+    // Rechnungen und Quittungen: nur die von dir bestätigten („erstellen“) oder per E-Mail gesendeten (ohne Unterschrift, wie gedruckt)
+    const allInv = (data.invoices || []).filter(i => !i.draft && i.number);
+    await loadConfirmed();
+    const okInv = allInv.filter(isConfirmed);
+    if (allInv.length > okInv.length) notes.push(`${allInv.length - okInv.length} ältere Belege ohne Bestätigung (automatisch nummeriert, nie gesendet) sind nicht in der Sicherung, aber weiter in den Daten (.json).`);
+    for (const inv of okInv) {
       const folder = inv.status === "storniert" ? "Storniert" : inv.type === "quittung" ? "Quittungen" : "Rechnungen";
       const year = String(inv.issued_on || "").slice(0, 4) || "ohne Jahr";
       jobs.push(async () => files.push({
@@ -4115,7 +4124,7 @@
         const data = {
           type, registration_id: r.id, status: cash || paidVia ? "bezahlt" : "offen", payment: cash ? "bar" : "ueberweisung",
           issued_on: cash ? day : localDate(new Date()), service_date: day,
-          recipient: { name: `${r.first_name} ${r.last_name}`, birth_date: r.birth_date || null, street: r.street || "", zip: r.zip || "", city: r.city || "", email: r.email || "", ...(paidVia ? { paid_via: paidVia } : {}), ...(!billable(r, type) ? { manual: true } : {}),
+          recipient: { name: `${r.first_name} ${r.last_name}`, birth_date: r.birth_date || null, street: r.street || "", zip: r.zip || "", city: r.city || "", email: r.email || "", ...(preview ? {} : { confirmed_at: new Date().toISOString() }), ...(paidVia ? { paid_via: paidVia } : {}), ...(!billable(r, type) ? { manual: true } : {}),
             // Zahlt eine Firma/Schule für den Schüler: Rechnung an diesen Empfänger
             ...(type === "rechnung" && r.bill_company && r.bill_company.name ? { company: r.bill_company, bill_to: "firma" } : {}) },
           items: [...EHFYDocs.receiptItems(r, course, cfg.packages),
@@ -4240,7 +4249,7 @@
     const L = t === "quittung" ? "Quittung" : "Rechnung";
     const h = (invs || []).find(i => i.registration_id === r.id && i.type === t && i.status !== "storniert" && !i.draft);
     return h ? `<button class="btn btn-sm btn-ghost" type="button" data-bill="make" data-bill-type="${t}">📄 ${L} ${esc(h.number)} öffnen</button><button class="btn btn-sm btn-ghost" type="button" data-bill="edit" data-bill-id="${h.id}" title="${L} korrigieren">✎</button>`
-      : billable(r, t) ? `<button class="btn btn-sm" type="button" data-bill="make" data-bill-type="${t}">📄 ${L}</button>`
+      : billable(r, t) ? `<button class="btn btn-sm" type="button" data-bill="make" data-bill-type="${t}">📄 ${L} erstellen</button>`
       : `<button class="btn btn-sm btn-ghost" type="button" data-bill="preview" data-bill-type="${t}">${L}-Vorschau</button><button class="btn btn-sm" type="button" data-bill="make" data-bill-type="${t}">${L} erstellen</button>`;
   }).join("");
   async function billAction(mode, type, r, course, done, sure) {
@@ -4332,7 +4341,12 @@
   let invoices = [], invRegs = new Map();
   // Fürs Finanzamt (Download/Druck): nur Belege von Schülern auf der Teilnehmerliste, freie Rechnungen,
   // Ausfallgebühren und Belege, die du ausdrücklich erstellt hast
+  // Bestätigt = über „erstellen“ bestätigt, per E-Mail gesendet oder nachträglich mit „✓ Bestätigen“ (ältere Belege)
+  let confirmedIds = new Set();
+  const isConfirmed = i => !!(i.sent_at || (i.recipient && i.recipient.confirmed_at) || confirmedIds.has(i.id));
+  const loadConfirmed = async () => { confirmedIds = new Set(((await db.getSettings().catch(() => ({}))) || {}).confirmedInvoices || []); };
   const forOffice = i => {
+    if (!isConfirmed(i)) return false; // nicht bestätigt: nicht im Download und nicht in der Sicherung
     if (!i.registration_id || (i.recipient && i.recipient.manual) || String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr")) return true;
     const r = invRegs.get(i.registration_id);
     return !r || (!!r.on_list && r.payment_method !== OWN);
@@ -4434,7 +4448,7 @@
     if (go) go.onclick = async () => {
       if (!confirm(`${list.length} ${list.length === 1 ? "Beleg" : "Belege"} mit fortlaufender Nummer erstellen?`)) return;
       go.disabled = true;
-      for (let n = 0; n < list.length; n++) { go.textContent = `Erstelle ${n + 1} von ${list.length} …`; await autoBill(list[n]); }
+      for (let n = 0; n < list.length; n++) { go.textContent = `Erstelle ${n + 1} von ${list.length} …`; await autoBill(list[n], "sure"); }
       await loadInvoices();
     };
   }
@@ -4442,6 +4456,7 @@
     try {
       invoices = await db.listInvoices(Number($("inv-year").value));
       invRegs = new Map((await db.listAllRegistrations()).map(r => [r.id, r]));
+      await loadConfirmed();
     } catch (e) { alert(e.message); return; }
     showMissingBills().catch(() => {});
     const valid = invoices.filter(i => i.status !== "storniert" && i.status !== "verzichtet" && issued(i));
@@ -4503,7 +4518,7 @@
         <td><strong>${esc(i.number)}</strong>${i.draft ? '<br><span class="small muted">Nummer folgt beim Abgleich</span>' : ""}</td>
         <td>${new Date(i.issued_on + "T12:00").toLocaleDateString("de-DE")}</td>
         <td>${i.type === "quittung" ? "Quittung" : "Rechnung"}</td>
-        <td>${esc(billName(i))}${forOffice(i) ? "" : '<br><span class="small muted">nicht auf der Teilnehmerliste – nicht im Download</span>'}${i.registration_id ? "" : `<br><button class="btn btn-sm" data-inv="link" data-id="${i.id}">Schüler zuordnen</button>`}</td>
+        <td>${esc(billName(i))}${!isConfirmed(i) && i.status !== "storniert" ? `<br><span class="small" style="color:var(--danger)">nicht bestätigt – nicht im Download</span> <button class="btn btn-sm btn-ghost" data-inv="confirm" data-id="${i.id}">✓ Bestätigen</button>` : forOffice(i) ? "" : '<br><span class="small muted">nicht auf der Teilnehmerliste – nicht im Download</span>'}${i.registration_id ? "" : `<br><button class="btn btn-sm" data-inv="link" data-id="${i.id}">Schüler zuordnen</button>`}</td>
         <td><strong>${eur(i.total)}</strong></td>
         <td>${INV_STATUS[i.status]}${i.sent_at ? `<br><span class="mail-badge" title="${esc(i.sent_to || "")}">✉ gesendet ${new Date(i.sent_at).toLocaleDateString("de-DE")}</span>` : ""}${i.printed_at ? `<br><span class="small muted">🖨 gedruckt ${new Date(i.printed_at).toLocaleDateString("de-DE")}</span>` : ""}${!issued(i) && i.status !== "storniert" ? `<br><span class="small muted">noch nicht gesendet/gedruckt vermerkt</span> <button class="btn btn-sm btn-ghost" data-inv="printed" data-id="${i.id}">🖨 wurde gedruckt</button>` : ""}${i.status === "verzichtet" && i.waive_note ? `<br><span class="small muted">Grund: ${esc(i.waive_note)}</span>` : ""}</td>
         <td><div class="btn-row">
@@ -4589,7 +4604,11 @@
       if (b.dataset.inv === "mail") await sendBill(inv);
       if (b.dataset.inv === "edit") await correctBill(inv);
       if (b.dataset.inv === "printed") { await db.markInvoicesPrinted([inv.id]); await loadInvoices(); }
-      if (b.dataset.inv === "printed") { await db.markInvoicesPrinted([inv.id]); await loadInvoices(); }
+      if (b.dataset.inv === "confirm" && confirm(`${inv.type === "quittung" ? "Quittung" : "Rechnung"} ${inv.number} (${billName(inv)}) bestätigen? Sie kommt dann in den Download und in die Sicherung.`)) {
+        const st = await db.getSettings();
+        await db.saveSettings({ ...st, confirmedInvoices: [...new Set([...(st.confirmedInvoices || []), inv.id])] });
+        await loadInvoices();
+      }
       if (b.dataset.inv === "link") { await linkInvoiceAsk(inv); await loadInvoices(); }
       if (b.dataset.inv === "paid") { await db.setInvoiceStatus(inv.id, "bezahlt"); await loadInvoices(); }
       if (b.dataset.inv === "reopen" && confirm(`${inv.number} wieder auf „offen“ setzen (noch nicht bezahlt)?`)) { await db.setInvoiceStatus(inv.id, "offen"); await loadInvoices(); }
@@ -4827,7 +4846,7 @@
         type: "rechnung", items, payment: bar ? "bar" : "ueberweisung", status: bar ? "bezahlt" : "offen",
         issued_on: $("iv-date").value, service_date: $("iv-service").value || null,
         ...(ivPick ? { registration_id: ivPick.id } : {}),
-        recipient: { name: $("iv-name").value.trim(), street: $("iv-street").value.trim(), zip: $("iv-zip").value.trim(), city: $("iv-city").value.trim(), email: $("iv-email").value.trim(),
+        recipient: { name: $("iv-name").value.trim(), street: $("iv-street").value.trim(), zip: $("iv-zip").value.trim(), city: $("iv-city").value.trim(), email: $("iv-email").value.trim(), confirmed_at: new Date().toISOString(),
           ...(ivPick ? { birth_date: ivPick.birth_date || null, manual: true } : {}) }
       });
       idlg.close();
