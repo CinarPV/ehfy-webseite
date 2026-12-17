@@ -1,6 +1,6 @@
 {
-  "name": "EHfy Verwaltung",
-  "short_name": "EHfy Admin",
+  "name": "Erste Hilfe for you",
+  "short_name": "Erste Hilfe for you",
   "description": "Termine, Teilnehmer, Bescheinigungen, Quittungen und Rechnungen von Erste Hilfe for you.",
   "id": "./admin.html",
   "start_url": "./admin.html",

@@ -112,7 +112,7 @@ Erst machen, wenn die neue Seite fertig geprüft ist – danach ist die alte Wor
 Funktioniert, sobald die Seite unter https://www.ehfy.de online ist.
 
 - **iPhone**: In Safari `www.ehfy.de/admin.html` öffnen → Teilen-Symbol → **„Zum Home-Bildschirm“** → „Hinzufügen“.
-  Danach startet „EHfy Admin“ wie eine eigene App, ohne Adressleiste.
+  Danach startet „Erste Hilfe for you“ wie eine eigene App, ohne Adressleiste.
 - **MacBook (Safari)**: `www.ehfy.de/admin.html` öffnen → Menü **Ablage → „Zum Dock hinzufügen“**.
 - **MacBook (Chrome)**: In der Adressleiste rechts auf das Installieren-Symbol klicken → „Installieren“.
 
