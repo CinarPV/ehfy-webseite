@@ -149,6 +149,18 @@ Damit Kunden die neue Zahl sehen, danach **„Online stellen“** drücken. Bere
 
 Die Mitteilung zeigt Name, Kurstag und Ort – auch auf dem Sperrbildschirm.
 
+## Hinweis bei Online-Abmeldungen (Stornierung mit dem Abmelde-Code)
+
+Meldet sich jemand über den Abmelde-Code selbst ab, zeigt die Verwaltung beim Öffnen ein **Pop-up**
+(Name, Kurs, Zeitpunkt, ggf. „unter 48 Std. – Ausfallgebühr“). Es kommt auf jedem Gerät wieder,
+bis du **„Verstanden“** tippst. Von dir selbst gesetzte Stornierungen lösen kein Pop-up aus.
+
+1. **SQL Editor**: Inhalt von `supabase/update-abmeldung-hinweis.sql` einfügen → **Run** (einmalig).
+2. Für eine zusätzliche **Push-Mitteilung** aufs Handy: Funktion **`anmeldung-push`** mit dem neuen Inhalt
+   aus `supabase/functions/anmeldung-push/index.ts` aktualisieren (Deploy), dann
+   **Database → Webhooks → Create a new hook**: Name `abmeldung-push`, Tabelle **cancel_notices**,
+   Ereignis **Insert**, Typ **Supabase Edge Functions**, Funktion **anmeldung-push** → **Create webhook**.
+
 ## Quittungen und Rechnungen per E-Mail senden
 
 - In **Rechnungen** bei einem Beleg auf **„E-Mail“** tippen – oder in der Teilnehmerliste „Drucken …“ →

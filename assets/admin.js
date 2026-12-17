@@ -84,9 +84,54 @@
     await applyPrices().catch(() => {}); // eigene Preise aus den Einstellungen
     await loadCourses();
     db.startAuto(); // Änderungen gehen sofort raus, Neues kommt sofort rein
+    setTimeout(() => checkCancelNotices(true), 400); // Online-Abmeldungen seit dem letzten Mal als Pop-up
     askToSync(); // Noch offene Änderungen vom letzten Mal
     setTimeout(() => askCertsOnce(), 800); // Bescheinigungen, die noch nicht geschrieben sind (nur einmal beim Öffnen)
   }
+
+  // ---------- Pop-up: Online-Abmeldungen (Stornierung mit dem Abmelde-Code) ----------
+  // Bleibt bei jedem Öffnen stehen, bis du „Verstanden“ tippst – auf allen Geräten.
+  let cnBusy = false, cnLast = 0, cnTimer = null;
+  async function checkCancelNotices(force) {
+    if (cnBusy || $("app-view").classList.contains("hidden") || !db.listCancelNotices) return;
+    if (!force && Date.now() - cnLast < 15000) return;
+    if (db.isOnline && !db.isOnline()) return;
+    // Ein anderes Fenster ist offen: kurz warten und dann noch einmal
+    if (document.querySelector("dialog[open]")) {
+      if (!cnTimer) cnTimer = setTimeout(() => { cnTimer = null; checkCancelNotices(true); }, 3000);
+      return;
+    }
+    cnBusy = true; cnLast = Date.now();
+    try {
+      const list = await db.listCancelNotices();
+      if (!list.length || document.querySelector("dialog[open]")) return;
+      $("cn-title").textContent = list.length === 1 ? "Abmeldung" : `${list.length} Abmeldungen`;
+      $("cn-error").textContent = "";
+      $("cn-list").innerHTML = list.map(n => {
+        const when = new Date(n.created_at);
+        return `<div style="padding:10px 0;border-top:1px solid #e5e7eb">
+          <strong>${esc(n.first_name)} ${esc(n.last_name)}</strong>
+          ${n.late ? ' <span style="color:#b42318;font-weight:600">· unter 48 Std. – Ausfallgebühr</span>' : ""}<br>
+          <span class="small">Kurs: ${n.starts_at ? `${esc(fmtDate(n.starts_at))}, ${esc(fmtTime(n.starts_at))} Uhr` : "?"}${n.location ? " · " + esc(n.location) : ""}</span><br>
+          <span class="small muted">abgemeldet am ${esc(fmtShortDate(when))} um ${esc(fmtTime(when))} Uhr</span>
+        </div>`;
+      }).join("");
+      $("cn-ok").onclick = async () => {
+        $("cn-ok").disabled = true;
+        try { await db.ackCancelNotices(list.map(n => n.id)); $("cancel-notice-dialog").close(); }
+        catch (e) { $("cn-error").textContent = window.EHFYErrText ? window.EHFYErrText(e.message) : e.message; }
+        finally { $("cn-ok").disabled = false; }
+      };
+      $("cancel-notice-dialog").showModal();
+      loadCourses().catch(() => {}); // Platzanzeige gleich mit auffrischen
+    } catch (e) {
+      console.warn("Abmelde-Hinweise:", e); // z. B. SQL-Update noch nicht ausgeführt – dann einfach still
+    } finally { cnBusy = false; }
+  }
+  $("cn-later").onclick = () => $("cancel-notice-dialog").close();
+  // Neues aus der Datenbank (Live-Änderung, Push angekommen) oder App wieder geöffnet → nachsehen
+  window.addEventListener("ehfy-sync", () => checkCancelNotices(false));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkCancelNotices(true); });
 
   // ---------- Uhrzeit-Felder: vier Ziffern, danach fängt die nächste Ziffer von vorne an ----------
   function timeField(el) {

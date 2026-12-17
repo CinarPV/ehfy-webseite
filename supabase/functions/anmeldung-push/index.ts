@@ -1,6 +1,8 @@
 // Supabase Edge Function "anmeldung-push"
-// Schickt bei jeder neuen Online-Anmeldung eine Push-Mitteilung auf deine Geräte.
-// Wird von einem Database Webhook (Tabelle "registrations", Ereignis INSERT) aufgerufen.
+// Schickt bei jeder neuen Online-Anmeldung und jeder Online-Abmeldung eine Push-Mitteilung auf deine Geräte.
+// Wird von Database Webhooks aufgerufen:
+//   Tabelle "registrations",   Ereignis INSERT → „Neue Anmeldung“
+//   Tabelle "cancel_notices",  Ereignis INSERT → „Abmeldung“ (Stornierung mit dem Abmelde-Code)
 //
 // Benötigte Secrets (Supabase → Edge Functions → Secrets):
 //   VAPID_PUBLIC_KEY   – derselbe Wert wie vapidPublicKey in assets/config.js
@@ -12,12 +14,19 @@ import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
 Deno.serve(async req => {
   const payload = await req.json().catch(() => null);
-  const reg = payload?.record;
-  if (!reg || payload.type !== "INSERT") return new Response("ignoriert");
-  // Selbst eingetragene Teilnehmer lösen keine Mitteilung aus
-  if (reg.message === "manuell eingetragen") return new Response("übersprungen");
+  if (!payload?.record || payload.type !== "INSERT") return new Response("ignoriert");
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const isCancel = payload.table === "cancel_notices";
+  let reg = payload.record;
+  if (isCancel) {
+    const { data } = await db.from("registrations").select("first_name, last_name, course_id").eq("id", payload.record.registration_id).maybeSingle();
+    if (!data) return new Response("Anmeldung nicht gefunden");
+    reg = data;
+  } else if (reg.message === "manuell eingetragen") {
+    // Selbst eingetragene Teilnehmer lösen keine Mitteilung aus
+    return new Response("übersprungen");
+  }
   const { data: course } = await db.from("courses").select("starts_at, location").eq("id", reg.course_id).maybeSingle();
   const { data: subs } = await db.from("push_subscriptions").select("endpoint, subscription");
   if (!subs?.length) return new Response("keine Geräte");
@@ -31,8 +40,8 @@ Deno.serve(async req => {
     ? new Date(course.starts_at).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "Europe/Berlin" }) + ` · ${course.location}`
     : "";
   const message = JSON.stringify({
-    title: "Neue Anmeldung",
-    body: `${reg.first_name} ${reg.last_name}${when ? "\n" + when : ""}`,
+    title: isCancel ? (payload.record.late ? "Abmeldung – unter 48 Std." : "Abmeldung") : "Neue Anmeldung",
+    body: `${reg.first_name} ${reg.last_name}${isCancel ? " hat sich abgemeldet" : ""}${when ? "\n" + when : ""}`,
     courseId: reg.course_id
   });
 

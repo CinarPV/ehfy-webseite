@@ -116,6 +116,21 @@
       async removePushSubscription(endpoint) {
         check(await sb.from("push_subscriptions").delete().eq("endpoint", endpoint));
       },
+      // Online-Abmeldungen, die du noch nicht bestätigt hast (Pop-up in der Verwaltung)
+      async listCancelNotices() {
+        const rows = check(await sb.from("cancel_notices")
+          .select("id, late, created_at, registrations(first_name, last_name, course_id, courses(starts_at, location))")
+          .is("seen_at", null).order("created_at"));
+        return (rows || []).map(n => ({
+          id: n.id, late: n.late, created_at: n.created_at,
+          first_name: n.registrations?.first_name || "", last_name: n.registrations?.last_name || "",
+          course_id: n.registrations?.course_id || null,
+          starts_at: n.registrations?.courses?.starts_at || null, location: n.registrations?.courses?.location || ""
+        }));
+      },
+      async ackCancelNotices(ids) {
+        if (ids.length) check(await sb.from("cancel_notices").update({ seen_at: new Date().toISOString() }).in("id", ids));
+      },
       // Für den Abgleich der Verwaltung (assets/sync.js)
       // Den QR-Schlüssel nie mit einem alten Stand überschreiben: er wird nur über checkin_token gesetzt
       async putCourse({ checkin_token, ...row }) { check(await sb.from("courses").upsert(row)); },
@@ -336,6 +351,8 @@
       async listRegistrations(courseId) { return load().regs.filter(r => r.course_id === courseId); },
       async savePushSubscription() { /* im Demo-Modus nur Test-Mitteilung */ },
       async removePushSubscription() { },
+      async listCancelNotices() { return []; },
+      async ackCancelNotices() { },
       // Demo: Änderungen aus einem anderen Fenster (z. B. QR-Seite) bemerken
       subscribe(cb) { window.addEventListener("storage", () => cb()); },
       async putCourse(row) {

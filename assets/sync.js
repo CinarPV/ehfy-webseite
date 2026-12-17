@@ -190,6 +190,9 @@
     status, sync, isOnline, pull, startAuto,
     clearNew() { newRegs = 0; notify(); },
     savePushSubscription: (s, d) => remote.savePushSubscription(s, d),
+    // Hinweise auf Online-Abmeldungen: nur mit Internet, direkt aus der Datenbank
+    listCancelNotices: () => (remote.listCancelNotices ? remote.listCancelNotices() : Promise.resolve([])),
+    ackCancelNotices: ids => (remote.ackCancelNotices ? remote.ackCancelNotices(ids) : Promise.resolve()),
     // Nächste Sehtest-Nummer: nur mit Internet (die Datenbank vergibt die Nummern)
     getNextSehtestNr: () => remote.getNextSehtestNr(),
     setNextSehtestNr: nr => remote.setNextSehtestNr(nr),
