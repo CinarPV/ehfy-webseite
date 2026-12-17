@@ -4921,7 +4921,9 @@
       if (!pushSupported || !db.live || !cfg.vapidPublicKey || Notification.permission !== "granted") return;
       const reg = await navigator.serviceWorker.getRegistration();
       const sub = reg && await reg.pushManager.getSubscription();
-      if (!sub || sameKey(sub, cfg.vapidPublicKey)) return;
+      if (!sub) return;
+      // Passt der Schlüssel: Anmeldung in Supabase auffrischen (falls sie dort entfernt wurde)
+      if (sameKey(sub, cfg.vapidPublicKey)) return db.savePushSubscription(sub.toJSON(), navigator.userAgent.slice(0, 120));
       await db.removePushSubscription(sub.endpoint).catch(() => {});
       await sub.unsubscribe();
       const fresh = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(cfg.vapidPublicKey) });
