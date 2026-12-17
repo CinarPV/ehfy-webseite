@@ -40,8 +40,9 @@ Deno.serve(async req => {
     ? new Date(course.starts_at).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "Europe/Berlin" }) + ` · ${course.location}`
     : "";
   const message = JSON.stringify({
-    title: isCancel ? (payload.record.late ? "Abmeldung – unter 48 Std." : "Abmeldung") : "Neue Anmeldung",
-    body: `${reg.first_name} ${reg.last_name}${isCancel ? " hat sich abgemeldet" : ""}${when ? "\n" + when : ""}`,
+    // Am ersten Wort unterscheidbar: „Neue Anmeldung“ oder „Stornierung …“
+    title: isCancel ? (payload.record.late ? "Stornierung – kurzfristig" : "Stornierung – Platz frei") : "Neue Anmeldung",
+    body: `${reg.first_name} ${reg.last_name}${isCancel ? (payload.record.late ? " hat sich abgemeldet (unter 48 Std., Ausfallgebühr)" : " hat sich abgemeldet") : ""}${when ? "\n" + when : ""}`,
     courseId: reg.course_id
   });
 

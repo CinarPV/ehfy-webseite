@@ -973,3 +973,13 @@ dialog.sign-big::backdrop { background: #fff; }
 /* Offene Zahlungen oben auf der Zahlungsseite */
 .pay-due{margin-bottom:18px}
 .pay-due-ok{color:var(--ok);font-weight:600;margin:0 0 14px}
+
+/* Pop-up „Stornierung“: auf einen Blick von allem anderen unterscheidbar */
+dialog#cancel-notice-dialog.cn-dlg{padding:0;border:3px solid #c62828;border-radius:14px;max-width:min(520px,calc(100vw - 32px));box-shadow:0 12px 40px rgba(198,40,40,.25)}
+dialog#cancel-notice-dialog.cn-dlg>*:not(.cn-head){margin-left:22px;margin-right:22px}
+dialog#cancel-notice-dialog.cn-dlg .btn-row{margin-bottom:20px}
+.cn-head{background:#c62828;color:#fff;padding:14px 22px 12px;margin-bottom:14px}
+.cn-head h3{margin:2px 0 0;color:#fff;font-size:1.15rem}
+.cn-mark{display:inline-block;font-size:.72rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.9}
+.cn-item{padding:10px 12px;margin:8px 0;border-left:4px solid #c62828;background:#fdf1f1;border-radius:6px}
+.cn-item.is-late{border-left-color:#8e0000;background:#fbe3e3}

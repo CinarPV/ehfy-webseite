@@ -105,11 +105,12 @@
     try {
       const list = await db.listCancelNotices();
       if (!list.length || document.querySelector("dialog[open]")) return;
-      $("cn-title").textContent = list.length === 1 ? "Abmeldung" : `${list.length} Abmeldungen`;
+      $("cn-title").textContent = list.length === 1 ? "Ein Teilnehmer hat sich abgemeldet" : `${list.length} Teilnehmer haben sich abgemeldet`;
+      $("cancel-notice-dialog").classList.toggle("cn-late", list.some(n => n.late));
       $("cn-error").textContent = "";
       $("cn-list").innerHTML = list.map(n => {
         const when = new Date(n.created_at);
-        return `<div style="padding:10px 0;border-top:1px solid #e5e7eb">
+        return `<div class="cn-item${n.late ? " is-late" : ""}">
           <strong>${esc(n.first_name)} ${esc(n.last_name)}</strong>
           ${n.late ? ' <span style="color:#b42318;font-weight:600">· unter 48 Std. – Ausfallgebühr</span>' : ""}<br>
           <span class="small">Kurs: ${n.starts_at ? `${esc(fmtDate(n.starts_at))}, ${esc(fmtTime(n.starts_at))} Uhr` : "?"}${n.location ? " · " + esc(n.location) : ""}</span><br>

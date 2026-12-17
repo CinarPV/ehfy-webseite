@@ -43,7 +43,7 @@
         <!-- Übersicht -->
         <div id="app-view" class="hidden">
           <div class="admin-top no-print">
-            <h1>Verwaltung <span class="small muted" style="font-weight:600">Version 188</span></h1>
+            <h1>Verwaltung <span class="small muted" style="font-weight:600">Version 189</span></h1>
             <div class="sync-mini" id="sync-bar" role="status">
               <span class="sync-dot" id="sync-dot"></span>
               <span id="sync-text" class="small"></span>
@@ -411,8 +411,8 @@
     <p id="rm-text"></p>
     <div class="btn-row"><button class="btn" id="rm-sync" type="button">Jetzt synchronisieren</button><button class="btn btn-ghost" id="rm-later" type="button">Später</button></div>
   </dialog>
-  <dialog id="cancel-notice-dialog" style="padding:22px">
-    <h3 style="margin-top:0" id="cn-title">Abmeldung</h3>
+  <dialog id="cancel-notice-dialog" class="cn-dlg">
+    <div class="cn-head"><span class="cn-mark">Stornierung</span><h3 id="cn-title">Abmeldung</h3></div>
     <p class="small muted" style="margin-top:-6px">Über den Abmelde-Code auf der Webseite storniert.</p>
     <div id="cn-list"></div>
     <p class="small" id="cn-error" style="color:#b42318"></p>
