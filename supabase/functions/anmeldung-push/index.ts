@@ -36,13 +36,16 @@ Deno.serve(async req => {
     Deno.env.get("VAPID_PUBLIC_KEY")!,
     Deno.env.get("VAPID_PRIVATE_KEY")!
   );
-  const when = course
-    ? new Date(course.starts_at).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "Europe/Berlin" }) + ` · ${course.location}`
-    : "";
+  // Sachlich, als ganzer Satz: „Max Mustermann hat sich vom Erste-Hilfe-Kurs am So., 20.12. in Siegen abgemeldet.“
+  const day = course ? new Date(course.starts_at).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "Europe/Berlin" }) : "";
+  const kurs = course ? `Erste-Hilfe-Kurs am ${day} in ${course.location}` : "Erste-Hilfe-Kurs";
+  const name = `${reg.first_name} ${reg.last_name}`;
+  const late = isCancel && payload.record.late;
   const message = JSON.stringify({
-    // Am ersten Wort unterscheidbar: „Neue Anmeldung“ oder „Stornierung …“
-    title: isCancel ? (payload.record.late ? "Stornierung – kurzfristig" : "Stornierung – Platz frei") : "Neue Anmeldung",
-    body: `${reg.first_name} ${reg.last_name}${isCancel ? (payload.record.late ? " hat sich abgemeldet (unter 48 Std., Ausfallgebühr)" : " hat sich abgemeldet") : ""}${when ? "\n" + when : ""}`,
+    title: isCancel ? (late ? "Kurzfristige Abmeldung (unter 48 Std.)" : "Abmeldung vom Erste-Hilfe-Kurs") : "Neue Anmeldung",
+    body: isCancel
+      ? `${name} hat sich vom ${kurs} abgemeldet.${late ? " Es fällt eine Ausfallgebühr an." : ""}`
+      : `${name} hat sich für den ${kurs} angemeldet.`,
     courseId: reg.course_id
   });
 
