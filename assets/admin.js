@@ -4978,7 +4978,7 @@
   $("push-test").onclick = async () => {
     try {
       const reg = await navigator.serviceWorker.ready;
-      await reg.showNotification("Neue Anmeldung", { body: "Max Mustermann\nSo., 08.11. · Siegen (Test)", icon: "assets/icon-192.png" });
+      await reg.showNotification("✅ Neue Anmeldung", { body: "Max Mustermann\nSo., 08.11. · Siegen (Test)", icon: "assets/icon-192.png" });
     } catch (e) { pushMsg("Hat nicht geklappt: " + e.message); }
   };
 

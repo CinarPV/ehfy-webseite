@@ -40,8 +40,9 @@ Deno.serve(async req => {
     ? new Date(course.starts_at).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "Europe/Berlin" }) + ` · ${course.location}`
     : "";
   const message = JSON.stringify({
-    title: isCancel ? (payload.record.late ? "Abmeldung – unter 48 Std." : "Abmeldung") : "Neue Anmeldung",
-    body: `${reg.first_name} ${reg.last_name}${isCancel ? " hat sich abgemeldet" : ""}${when ? "\n" + when : ""}`,
+    // Auf einen Blick unterscheidbar: ✅ Anmeldung, ❌ Abmeldung (⚠️ = unter 48 Std., Ausfallgebühr)
+    title: isCancel ? (payload.record.late ? "❌ ABMELDUNG – unter 48 Std. ⚠️" : "❌ ABMELDUNG") : "✅ Neue Anmeldung",
+    body: `${isCancel ? "Storniert: " : ""}${reg.first_name} ${reg.last_name}${when ? "\n" + when : ""}`,
     courseId: reg.course_id
   });
 
