@@ -49,7 +49,11 @@ Deno.serve(async req => {
   // Abgemeldete Geräte aufräumen
   await Promise.all(results.map((r, i) => {
     const code = r.status === "rejected" ? (r.reason as { statusCode?: number }).statusCode : 0;
-    if (code === 404 || code === 410) return db.from("push_subscriptions").delete().eq("endpoint", subs[i].endpoint);
+    // 404/410: Gerät abgemeldet. 400/403 mit falschem Schlüssel (nach Schlüsselwechsel): alte Anmeldung entfernen,
+    // die App meldet das Gerät beim nächsten Öffnen mit dem neuen Schlüssel wieder an.
+    const body = r.status === "rejected" ? String((r.reason as { body?: string }).body ?? "") : "";
+    if (code === 404 || code === 410 || ((code === 400 || code === 403) && /VapidPkHashMismatch|BadJwtToken|mismatch/i.test(body)))
+      return db.from("push_subscriptions").delete().eq("endpoint", subs[i].endpoint);
     if (r.status === "rejected") console.error("Push fehlgeschlagen:", r.reason);
     return null;
   }));

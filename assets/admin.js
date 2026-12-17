@@ -4909,7 +4909,28 @@
   const b64ToBytes = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), c => c.charCodeAt(0));
   const pushMsg = t => { $("push-status").textContent = t; };
 
+  // Ist das Gerät noch mit einem alten Schlüssel angemeldet (z. B. nach Schlüsselwechsel)? Dann neu anmelden.
+  const sameKey = (sub, key) => {
+    const a = sub && sub.options && sub.options.applicationServerKey;
+    if (!a || !key) return true;
+    const x = new Uint8Array(a), y = b64ToBytes(key);
+    return x.length === y.length && x.every((v, i) => v === y[i]);
+  };
+  async function pushRenew() {
+    try {
+      if (!pushSupported || !db.live || !cfg.vapidPublicKey || Notification.permission !== "granted") return;
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = reg && await reg.pushManager.getSubscription();
+      if (!sub || sameKey(sub, cfg.vapidPublicKey)) return;
+      await db.removePushSubscription(sub.endpoint).catch(() => {});
+      await sub.unsubscribe();
+      const fresh = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(cfg.vapidPublicKey) });
+      await db.savePushSubscription(fresh.toJSON(), navigator.userAgent.slice(0, 120));
+    } catch (e) { /* beim nächsten Öffnen wieder versuchen */ }
+  }
+  setTimeout(pushRenew, 3000);
   async function renderPush() {
+    await pushRenew();
     $("push-on").classList.add("hidden");
     $("push-off").classList.add("hidden");
     $("push-test").classList.add("hidden");
@@ -4937,6 +4958,8 @@
         return;
       }
       const reg = await navigator.serviceWorker.ready;
+      const old = await reg.pushManager.getSubscription();
+      if (old) { await db.removePushSubscription(old.endpoint).catch(() => {}); await old.unsubscribe(); }
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(cfg.vapidPublicKey) });
       await db.savePushSubscription(sub.toJSON(), navigator.userAgent.slice(0, 120));
       await renderPush();
