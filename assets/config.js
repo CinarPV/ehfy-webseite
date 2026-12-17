@@ -30,7 +30,7 @@ window.EHFY_CONFIG = {
   prices: { kurs: 50, komplett: 55 },
 
   // Öffentlicher Schlüssel für Push-Mitteilungen (wird bei der Einrichtung eingetragen, siehe ANLEITUNG.md)
-  vapidPublicKey: "",
+  vapidPublicKey: "BI-r2yAJCl1Qo4JAI3eKxtNYAF_FH0TUSAY3sDQI6UpCRTH3lFtvcQNyOOdk6PYz0Gkzv3u26CW5PVtmVbKpcDw",
 
   // Absender für Quittungen und Rechnungen
   issuer: {
