@@ -983,3 +983,27 @@ dialog#cancel-notice-dialog.cn-dlg .btn-row{margin-bottom:20px}
 .cn-mark{display:inline-block;font-size:.72rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.9}
 .cn-item{padding:10px 12px;margin:8px 0;border-left:4px solid #c62828;background:#fdf1f1;border-radius:6px}
 .cn-item.is-late{border-left-color:#8e0000;background:#fbe3e3}
+
+/* ---------- Karteikarte: Tipp auf einen Namen öffnet alles zu dieser Person ---------- */
+.kk-name { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+.kk-name:hover, .kk-name:focus-visible { color: var(--aid-dark); text-decoration-style: solid; outline: none; }
+.kk-dlg { width: min(780px, 96vw); max-height: 92vh; padding: 0; border: 0; border-radius: 16px; overflow: auto; }
+.kk-dlg::backdrop { background: rgba(10, 37, 64, .55); }
+.kk-bar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 16px; background: var(--soft); border-bottom: 1px solid var(--line); }
+#kk-error { padding: 0 16px; margin: 6px 0 0; }
+#kk-error:empty { display: none; }
+#kk-body { padding: 12px 16px 18px; }
+.kk-entry { margin-top: 12px; }
+.cs-eh { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding: 10px 12px; background: var(--aid-light); border-radius: 10px; font-size: .95rem; cursor: pointer; }
+.cs-eh input { width: 22px; height: 22px; flex: none; margin-top: 1px; }
+@media (max-width: 640px) {
+  .kk-dlg { width: 100vw; max-width: 100vw; height: 100%; max-height: 100%; margin: 0; inset: 0; border-radius: 0; }
+}
+.kk-glance { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; padding: 12px 14px; margin: 6px 0 10px; border: 2px solid var(--line); border-radius: 14px; background: #fff; }
+.kk-glance > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kk-glance label { font-size: .75rem; font-weight: 800; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
+.kk-glance .qi-ok { color: var(--ok); font-weight: 700; }
+.kk-glance .qi-no { color: var(--danger); font-weight: 700; }
+.kk-more { margin: 4px 0 8px; }
+.kk-h { margin: 14px 0 0; font-size: 1rem; }
+@media (max-width: 640px) { .kk-glance { grid-template-columns: 1fr; } }
