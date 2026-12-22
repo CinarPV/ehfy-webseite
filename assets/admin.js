@@ -3242,9 +3242,12 @@
     const kurs = c && !c.virtual ? `${dayText(c.starts_at)} · ${esc(c.location)}${c.status === "abgesagt" ? " · <strong>abgesagt</strong>" : ""}` : r.sehtest_only ? "nur Sehtest, kein Kurs" : c ? `angemeldet für ${birthText(r.legacy_course_date)}` : "–";
     const past = c && !c.virtual && new Date(c.starts_at) < new Date();
     const teil = r.status === "teilgenommen" ? ok("teilgenommen") : r.status === "nicht_erschienen" ? no("nicht erschienen") : r.status === "storniert" ? no("abgemeldet") : past ? "<span>noch nicht abgehakt</span>" : "<span>angemeldet</span>";
+    // Sehtest mit Ergebnis: antippen öffnet direkt das Protokoll; Sehhilfe gleich dabei
+    const aid = AID_TEXT[aidKind(r)] || (r.sehtest_aid ? "mit Sehhilfe" : r.sehtest_aid === false ? "ohne Sehhilfe" : "");
+    const proto = html => `<button type="button" class="kk-proto" data-qi-proto="${r.id}" title="Protokoll öffnen">${html}<span class="kk-proto-go">📄 Protokoll ›</span></button>`;
     const seh = r.sehtest_void_at ? "<span>Ausschuss</span>"
-      : r.sehtest_passed === true ? ok(`bestanden${r.sehtest_nr ? ` · Nr. <strong>${esc(r.sehtest_nr)}</strong>` : ""}${r.sehtest_on ? ` · ${day(r.sehtest_on)}` : ""}`)
-      : r.sehtest_passed === false ? no(`nicht bestanden${r.sehtest_nr ? ` · Nr. ${esc(r.sehtest_nr)}` : ""}${r.sehtest_on ? ` · ${day(r.sehtest_on)}` : ""}`)
+      : r.sehtest_passed === true ? proto(ok(`bestanden${aid ? ` <strong>${aid}</strong>` : ""}${r.sehtest_nr ? ` · Nr. <strong>${esc(r.sehtest_nr)}</strong>` : ""}${r.sehtest_on ? ` · ${day(r.sehtest_on)}` : ""}`))
+      : r.sehtest_passed === false ? proto(no(`nicht bestanden${aid ? ` (${aid})` : ""}${r.sehtest_nr ? ` · Nr. ${esc(r.sehtest_nr)}` : ""}${r.sehtest_on ? ` · ${day(r.sehtest_on)}` : ""}`))
       : isST(r) ? "<span>gebucht, noch nicht gemacht</span>" : '<span class="muted">kein Sehtest</span>';
     const st = billState(r, studentInvs);
     const when = (bill && bill.paid_on) || (rec && rec.issued_on);
@@ -3254,7 +3257,7 @@
       : st === "verzichtet" ? no(`verzichtet${bill && bill.waive_note ? " (" + esc(bill.waive_note) + ")" : ""}`)
       : no(`nicht bezahlt · ${eur(priceOf(r))}`);
     const eh = r.sehtest_only ? '<span class="muted">– (nur Sehtest)</span>' : r.eh_cert_at ? ok(`geschrieben am ${day(r.eh_cert_at)}`) : r.status === "teilgenommen" ? no("noch nicht geschrieben") : '<span class="muted">–</span>';
-    const stc = r.sehtest_passed === true && !r.sehtest_void_at ? (r.sehtest_issued_at ? ok(`geschrieben am ${day(r.sehtest_issued_at)}`) : no("noch nicht geschrieben")) : '<span class="muted">–</span>';
+    const stc = r.sehtest_passed === true && !r.sehtest_void_at ? proto(r.sehtest_issued_at ? ok(`geschrieben am ${day(r.sehtest_issued_at)}${r.sehtest_nr ? ` · Nr. ${esc(r.sehtest_nr)}` : ""}`) : no("noch nicht geschrieben")) : '<span class="muted">–</span>';
     const fee = absent(r) ? `<div><label>Ausfallgebühr</label>${r.fee_state === "bezahlt" ? ok("bezahlt") : r.fee_state === "erlassen" ? ok("gutgeschrieben (Kulanz)") : r.fee_state === "erledigt" ? "<span>erledigt</span>" : r.fee_state === "rechnung" ? no("Rechnung gesendet, offen") : r.fee_state === "chance" ? `<span>zweite Chance bis ${day(r.chance_until)}</span>` : r.fee_state === "unbezahlt" ? no("nicht bezahlt") : no("noch nicht angeschrieben")}</div>` : "";
     return `<div class="kk-glance">
       <div><label>Kurs</label><strong>${kurs}</strong></div>
