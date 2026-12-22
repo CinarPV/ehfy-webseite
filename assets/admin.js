@@ -3304,6 +3304,54 @@
     if (!d.open) d.showModal();
     try { await kkLoad(); kkRender(); } catch (e) { kkShow(e.message); }
   }
+  // ---------- Schnellsuche auf jeder Seite: Vorname, Nachname oder Sehtest-Nr. → Karteikarte ----------
+  const kkNorm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss");
+  let kkAll = [], kkHits = [], kkSel = 0;
+  async function kkSearch() {
+    const q = kkNorm($("kk-q").value.trim()), box = $("kk-results");
+    if (q.length < 2) { box.classList.add("hidden"); $("kk-q").setAttribute("aria-expanded", "false"); return; }
+    if (!kkAll.length) kkAll = await db.listAllRegistrations().catch(() => []);
+    const words = q.split(/\s+/).filter(Boolean);
+    const people = new Map();
+    for (const r of kkAll) {
+      const raw = `${r.first_name} ${r.last_name} ${r.sehtest_nr || ""} ${r.sehtest_void_nr || ""}`;
+      // „Müller“ findet man mit „müller“, „muller“ und „mueller“
+      const hay = `${kkNorm(raw)} ${kkNorm(raw.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue"))}`;
+      if (!words.every(w => hay.includes(w))) continue;
+      const key = personKey(r), c = courses.find(x => x.id === r.course_id), when = c ? c.starts_at : r.sehtest_on || r.legacy_course_date || "";
+      const p = people.get(key);
+      if (!p || String(when) > String(p.when)) people.set(key, { r, when, c, nrs: [...new Set([...(p ? p.nrs : []), r.sehtest_nr].filter(Boolean))] });
+      else if (r.sehtest_nr && !p.nrs.includes(r.sehtest_nr)) p.nrs.push(r.sehtest_nr);
+    }
+    kkHits = [...people.values()].sort((a, b) => String(b.when).localeCompare(String(a.when))).slice(0, 12);
+    kkSel = 0;
+    box.innerHTML = kkHits.length ? kkHits.map((h, i) => `<button type="button" class="kk-hit${i === kkSel ? " sel" : ""}" role="option" data-hit="${i}">
+        <strong>${esc(h.r.last_name)}, ${esc(h.r.first_name)}</strong>
+        <span class="small muted">${h.r.birth_date ? "geb. " + birthText(h.r.birth_date) : ""}${h.c ? ` · Kurs ${shortDay(h.c.starts_at)}` : h.r.sehtest_only ? " · nur Sehtest" : ""}${h.nrs.length ? ` · Sehtest-Nr. ${h.nrs.map(esc).join(", ")}` : ""}</span></button>`).join("")
+      : '<p class="small muted" style="margin:8px 12px">Niemand gefunden.</p>';
+    box.classList.remove("hidden"); $("kk-q").setAttribute("aria-expanded", "true");
+  }
+  function kkPick(i) {
+    const h = kkHits[i];
+    if (!h) return;
+    $("kk-results").classList.add("hidden"); $("kk-q").setAttribute("aria-expanded", "false");
+    openCard(h.r.id);
+  }
+  $("kk-q").addEventListener("focus", () => { kkAll = []; if ($("kk-q").value.trim()) kkSearch(); });
+  $("kk-q").addEventListener("input", () => kkSearch());
+  $("kk-q").addEventListener("keydown", ev => {
+    const box = $("kk-results");
+    if (ev.key === "Escape") { box.classList.add("hidden"); return; }
+    if (ev.key === "Enter") { ev.preventDefault(); kkPick(kkSel); return; }
+    if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && kkHits.length) {
+      ev.preventDefault();
+      kkSel = (kkSel + (ev.key === "ArrowDown" ? 1 : kkHits.length - 1)) % kkHits.length;
+      box.querySelectorAll(".kk-hit").forEach((b, i) => b.classList.toggle("sel", i === kkSel));
+    }
+  });
+  $("kk-results").addEventListener("click", ev => { const b = ev.target.closest("[data-hit]"); if (b) kkPick(Number(b.dataset.hit)); });
+  document.addEventListener("click", ev => { if (!ev.target.closest(".kk-search")) $("kk-results").classList.add("hidden"); });
+
   // Überall: Namen mit data-card öffnen die Karteikarte (vor allen anderen Klicks dieser Zeile)
   document.addEventListener("click", ev => {
     const n = ev.target.closest("[data-card]");
