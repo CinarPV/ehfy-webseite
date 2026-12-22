@@ -1016,7 +1016,7 @@
   }
   function capRenderDone() {
     $("cap-done").innerHTML = cap.done.length ? `<h4>Gerade erfasst (${cap.done.length})</h4>` + cap.done.slice().reverse().map(r =>
-      `<div class="cap-row"><span>${esc(r.last_name)}, ${esc(r.first_name)}${r.birth_date ? ` <span class="small muted">· ${birthText(r.birth_date)}</span>` : ""}</span><button class="btn btn-sm btn-ghost" type="button" data-cap-del="${r.id}" style="color:var(--danger)">Löschen</button></div>`).join("") : "";
+      `<div class="cap-row"><span>${kkName(r, `${esc(r.last_name)}, ${esc(r.first_name)}`)}${r.birth_date ? ` <span class="small muted">· ${birthText(r.birth_date)}</span>` : ""}</span><button class="btn btn-sm btn-ghost" type="button" data-cap-del="${r.id}" style="color:var(--danger)">Löschen</button></div>`).join("") : "";
   }
   function openCapture() {
     const d = capDialog(), today = localDate(new Date());
@@ -1589,13 +1589,15 @@
     const ehList = onlyIds ? [] : all.filter(needsEh);
     if (!list.length && !ehList.length) return;
     const d = certDialog();
-    $("cert-list").innerHTML = (list.length ? '<p class="small muted" style="margin:6px 0 2px">Sehtest-Bescheinigung</p>' : "") + list.map(r => `<div class="cert-row"><span><strong>Nr. ${esc(r.sehtest_nr)}</strong> · ${esc(r.last_name)}, ${esc(r.first_name)}${r.sehtest_on ? ` <span class="small muted">· ${birthText(r.sehtest_on)}</span>` : ""}</span>
+    $("cert-list").innerHTML = (list.length ? '<p class="small muted" style="margin:6px 0 2px">Sehtest-Bescheinigung</p>' : "") + list.map(r => `<div class="cert-row"><span><strong>Nr. ${esc(r.sehtest_nr)}</strong> · ${kkName(r, `${esc(r.last_name)}, ${esc(r.first_name)}`)}${r.sehtest_on ? ` <span class="small muted">· ${birthText(r.sehtest_on)}</span>` : ""}</span>
       <button class="btn btn-sm" type="button" data-cert="${r.id}">Jetzt schreiben ›</button></div>`).join("")
-      + (ehList.length ? '<p class="small muted" style="margin:10px 0 2px">Erste-Hilfe-Bescheinigung</p>' : "") + ehList.map(r => { const c = ehCourse(r); return `<div class="cert-row"><span><strong>${esc(r.last_name)}, ${esc(r.first_name)}</strong>${c ? ` <span class="small muted">· Kurs ${shortDay(c.starts_at)}</span>` : ""}</span>
+      + (ehList.length ? '<p class="small muted" style="margin:10px 0 2px">Erste-Hilfe-Bescheinigung</p>' : "") + ehList.map(r => { const c = ehCourse(r); return `<div class="cert-row"><span><strong>${kkName(r, `${esc(r.last_name)}, ${esc(r.first_name)}`)}</strong>${c ? ` <span class="small muted">· Kurs ${shortDay(c.starts_at)}</span>` : ""}</span>
       <span class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-eh-pr="${r.id}">🖨</button><button class="btn btn-sm" type="button" data-eh-ok="${r.id}">✓ Ist geschrieben</button></span></div>`; }).join("");
     d.showModal();
   }
   // Name, der die Karteikarte öffnet
+  // Beleg mit Schüler: Name öffnet dessen Karteikarte
+  function invWho(i) { return i.registration_id ? kkName({ id: i.registration_id }, esc(billName(i))) : esc(billName(i)); }
   function kkName(r, text) { return `<span class="kk-name" data-card="${r.id}" role="button" tabindex="0" title="Karteikarte öffnen">${text}</span>`; }
   function refreshViews() {
     if (!$("pay-view").classList.contains("hidden")) loadPayments().catch(() => {});
@@ -2511,6 +2513,12 @@
     reopen: '<button class="btn btn-sm btn-ghost" type="button" data-fee="reopen">↺ Wieder offen</button>',
     free: '<button class="btn btn-sm btn-ghost" type="button" data-att-free style="color:var(--danger)">Rechtzeitig abgesagt – ohne Gebühr löschen</button>'
   };
+  // Welche Knöpfe zur Ausfallgebühr passen (wie auf der Seite „Ausfallgebühren“)
+  const feeKeys = r => ["bezahlt", "erlassen", "erledigt"].includes(r.fee_state) ? ["reopen"]
+    : r.fee_state === "unbezahlt" ? ["paid", "waive", "done", "reopen"]
+    : r.fee_state === "rechnung" ? ["paid", "waive", "tochance", "unpaid", "done"]
+    : r.fee_state === "chance" ? ["paid", "waive", "unpaid", "done"]
+    : ["paid", "waive", "done", "free"];
   const feeActs = (r, keys) => `<div class="att-btns fee-acts" style="margin-top:6px">${keys.map(k => FEE_BTN[k]).join("")}</div>`;
   async function renderAttendance() {
     // Nicht neu aufbauen, solange du in einem Feld tippst
@@ -2938,7 +2946,7 @@
     $("sc-list").innerHTML = sorted.length ? sorted.slice(0, limit).map(entries => {
       const p = entries[0];
       return `<article class="sc-person">
-        <h3>${esc(p.last_name)}, ${esc(p.first_name)}${studentInvs.some(i => i.sent_at && i.type === "rechnung" && entries.some(r => r.id === i.registration_id)) ? ' <span class="mail-badge">✉ Rechnung gesendet</span>' : ""}</h3>
+        <h3>${kkName(p, `${esc(p.last_name)}, ${esc(p.first_name)}`)}${studentInvs.some(i => i.sent_at && i.type === "rechnung" && entries.some(r => r.id === i.registration_id)) ? ' <span class="mail-badge">✉ Rechnung gesendet</span>' : ""}</h3>
         <p class="small muted" style="margin:2px 0 0">geb. ${birthText(p.birth_date)}${p.email ? ` · <a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : ""}${p.phone ? ` · <a href="tel:${esc(p.phone)}">${esc(p.phone)}</a>` : ""}</p>
         ${quickInfo(entries)}
         ${entries.map(r => studentEntry(r)).join("")}
@@ -2949,7 +2957,7 @@
     const protos = studentRegs.filter(r => protoDone(r) && words.every(w => [r.first_name, r.last_name, birthText(r.birth_date), r.sehtest_nr, r.sehtest_on && birthText(r.sehtest_on)].join(" ").toLowerCase().includes(w)))
       .sort((a, b) => String(b.sehtest_on || "").localeCompare(String(a.sehtest_on || "")));
     $("sc-protos").innerHTML = `<h3 style="margin:0 0 8px">Sehtest-Protokolle <span class="small muted">(${protos.length})</span></h3>` + (protos.length ? protos.slice(0, 100).map(r => `<div class="sc-proto" data-proto-id="${r.id}">
-        <div><strong>${r.sehtest_nr ? "Nr. " + esc(r.sehtest_nr) : "ohne Nr."}</strong> · ${esc(r.last_name)}, ${esc(r.first_name)}<br>
+        <div><strong>${r.sehtest_nr ? "Nr. " + esc(r.sehtest_nr) : "ohne Nr."}</strong> · ${kkName(r, `${esc(r.last_name)}, ${esc(r.first_name)}`)}<br>
         <span class="small muted">${r.sehtest_on ? birthText(r.sehtest_on) : ""} · ${r.sehtest_passed === true ? "bestanden" : r.sehtest_passed === false ? "nicht bestanden" : "hochgeladen"}${r.sehtest_only && !r.course_id ? " · nur Sehtest" : ""}</span></div>
         <button class="btn btn-sm btn-ghost" type="button" data-proto-open>Protokoll</button></div>`).join("") : '<p class="small muted">Keine Protokolle gefunden.</p>');
   }
@@ -3016,15 +3024,17 @@
         <button class="btn btn-sm btn-ghost att-btn ${r.status === "teilgenommen" ? "on-yes" : ""}" type="button" data-mark="teilgenommen" aria-pressed="${r.status === "teilgenommen"}">✓ Da</button>
         <button class="btn btn-sm btn-ghost att-btn ${r.status === "nicht_erschienen" ? "on-no" : ""}" type="button" data-mark="nicht_erschienen" aria-pressed="${r.status === "nicht_erschienen"}">✗ Nicht da</button>
       </div>` : ""}
-      ${c && !c.virtual && absent(r) ? `<div class="att-fee">${feeControls(r)}</div>` : ""}
+      ${c && !c.virtual && absent(r) ? `<div class="att-fee"><span class="small"><strong>Ausfallgebühr:</strong></span> ${feeControls(r)}${r.fee_state ? ' <button class="btn btn-sm btn-ghost" type="button" data-mails>✉ Gesendete Schreiben</button>' : ""}</div>${feeActs(r, feeKeys(r))}` : ""}
       ${!off && !c.virtual && !absent(r) ? `${r.sehtest_only ? "" : pkgRow(r)}<div class="small" style="margin:6px 0 2px">Betrag: <strong>${eur(priceOf(r))}</strong>${r.discount ? ` <span class="muted">(Gutschein − ${eur(r.discount)}${r.discount_note ? ": " + esc(r.discount_note) : ""})</span>` : ""}</div>${payOnly(r, studentInvs)}` : ""}
       ${!off && ehBtn(r) ? `<div class="att-chips">${ehBtn(r)}</div>` : ""}
       ${isST(r) ? `<div class="btn-row"><button class="btn btn-sm" type="button" data-st-run>${runLabel}</button>${issuedBtn(r)}</div>` : ""}
       ${off ? "" : `<div class="btn-row">
-        <button class="btn btn-sm btn-ghost" type="button" data-sc-print="bescheinigung">Bescheinigung</button>
+        ${absent(r) ? "" : `<button class="btn btn-sm btn-ghost" type="button" data-sc-print="bescheinigung">Bescheinigung</button>
         <button class="btn btn-sm btn-ghost" type="button" data-sc-print="datenblatt">Datenblatt</button>
-        ${billBtns(r, studentInvs)}
+        ${billBtns(r, studentInvs)}`}
+        ${absent(r) ? "" : ["rechnung", "quittung"].filter(t => studentInvs.some(i => i.registration_id === r.id && i.type === t && !i.draft && i.status !== "storniert" && !String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr"))).map(t => `<button class="btn btn-sm btn-ghost" type="button" data-sc-mail="${t}">✉ ${t === "rechnung" ? "Rechnung" : "Quittung"} (erneut) per E-Mail senden</button>`).join("")}
         <button class="btn btn-sm" type="button" data-reg-edit>✎ Daten ändern</button>
+        ${r.fee_state || r.email ? '<button class="btn btn-sm btn-ghost" type="button" data-mails>✉ Gesendete Schreiben</button>' : ""}
       </div>`}
       <details class="sc-more" data-scmore="${r.id}" ${scMoreOpen.has(r.id) ? "open" : ""}><summary class="small">Mehr … (Kurstag ändern, Papier-Protokoll, Nummer, Gutschein, Löschen)</summary>
         <div class="sc-facts">
@@ -3130,6 +3140,12 @@
     // Zahlung, Teilnehmerliste, mit/ohne Sehtest, Erste-Hilfe-Bescheinigung
     try { if (await payClick(ev, r)) { await loadStudents(); return; } } catch (e) { show(e.message); return; }
     if (ev.target.closest("[data-eh-cert]")) return toggleEh(r).then(loadStudents).catch(e => show(e.message));
+    if (ev.target.closest("[data-mails]")) return showMails(r.id, `${r.first_name} ${r.last_name}`).catch(e => show(e.message));
+    if (ev.target.closest("[data-att-free]")) {
+      if (!confirm(`${r.first_name} ${r.last_name} hat rechtzeitig abgesagt?\n\nDie Anmeldung wird gelöscht – keine Ausfallgebühr, keine Rechnung, keine E-Mail.`)) return;
+      try { await removeRegistration(r); await loadStudents(); } catch (e) { show(e.message); }
+      return;
+    }
     if (ev.target.closest("[data-st-print]")) return sehtestPdf(r, courseFor(r), show);
     if (ev.target.closest("[data-st-run]")) return openSehtest(r, courseFor(r), loadStudents).catch(e => show(e.message));
     if (ev.target.closest("[data-st-again]")) return againSehtest(r, loadStudents).catch(e => show(e.message));
@@ -4611,7 +4627,7 @@
     $("inv-missing").innerHTML = list.length ? `<div class="card" style="margin:0 0 14px;border-color:var(--danger)">
       <strong>${list.length} ${list.length === 1 ? "Schüler steht" : "Schüler stehen"} auf der Teilnehmerliste, aber ohne Beleg</strong>
       <p class="small muted" style="margin:4px 0 8px">Bar → Quittung, PayPal → Rechnung (bezahlt), Überweisung → Rechnung (offen). Nummern fortlaufend nach Kursdatum.</p>
-      <details><summary class="small">Wer? (${list.length})</summary><ul class="small" style="margin:6px 0">${list.map(r => `<li>${esc(r.last_name)}, ${esc(r.first_name)} · Kurs ${shortDay(cOf(r).starts_at)} · ${esc(payLabel(r.payment_method))}</li>`).join("")}</ul></details>
+      <details><summary class="small">Wer? (${list.length})</summary><ul class="small" style="margin:6px 0">${list.map(r => `<li>${kkName(r, `${esc(r.last_name)}, ${esc(r.first_name)}`)} · Kurs ${shortDay(cOf(r).starts_at)} · ${esc(payLabel(r.payment_method))}</li>`).join("")}</ul></details>
       <div class="btn-row" style="margin-top:8px"><button class="btn" type="button" id="inv-missing-go">Jetzt ${list.length} ${list.length === 1 ? "Beleg" : "Belege"} erstellen</button></div></div>` : "";
     const go = $("inv-missing-go");
     if (go) go.onclick = async () => {
@@ -4658,7 +4674,7 @@
       <p class="small muted">Belege, die irgendwann angelegt, aber nie per E-Mail verschickt oder als gedruckt vermerkt wurden. Hast du einen davon doch ausgedruckt und abgegeben, tippe auf „Wurde gedruckt“.</p>
       <div class="table-wrap"><table><thead><tr><th>Nr.</th><th>Datum</th><th>Art</th><th>Empfänger</th><th>Betrag</th><th></th></tr></thead><tbody>
       ${hidden.sort((a, b) => (b.seq || 0) - (a.seq || 0)).map(i => `<tr class="is-past"><td>${esc(i.number)}</td><td>${new Date(i.issued_on + "T12:00").toLocaleDateString("de-DE")}</td>
-        <td>${i.type === "quittung" ? "Quittung" : "Rechnung"}</td><td>${esc(billName(i))}</td><td>${eur(i.total)}</td>
+        <td>${i.type === "quittung" ? "Quittung" : "Rechnung"}</td><td>${invWho(i)}</td><td>${eur(i.total)}</td>
         <td><button class="btn btn-sm btn-outline" data-inv="pdf" data-id="${i.id}">PDF</button> <button class="btn btn-sm btn-outline" data-inv="printed" data-id="${i.id}">🖨 Wurde gedruckt</button></td></tr>`).join("")}</tbody></table></div></details>` : "";
     const of = t => shown.filter(i => i.type === t && !i.draft && forOffice(i)).length;
     $("inv-print-bills").textContent = `Nur Rechnungen (${of("rechnung")})`;
@@ -4669,12 +4685,12 @@
     $("inv-cancelled").innerHTML = cancelled.length ? `<details class="card" style="margin-top:16px"><summary><strong>Stornierte Belege (${cancelled.length})</strong> <span class="small muted">– zählen nirgends mit, nur zur Aufbewahrung</span></summary>
       <div class="table-wrap"><table><thead><tr><th>Nr.</th><th>Datum</th><th>Art</th><th>Empfänger</th><th>Betrag</th><th></th></tr></thead><tbody>
       ${cancelled.sort((a, b) => b.seq - a.seq).map(i => `<tr class="is-past"><td><strong>${esc(i.number)}</strong></td><td>${new Date(i.issued_on + "T12:00").toLocaleDateString("de-DE")}</td>
-        <td>${i.type === "quittung" ? "Quittung" : "Rechnung"}</td><td>${esc(billName(i))}</td><td>${eur(i.total)}</td>
+        <td>${i.type === "quittung" ? "Quittung" : "Rechnung"}</td><td>${invWho(i)}</td><td>${eur(i.total)}</td>
         <td><button class="btn btn-sm btn-outline" data-inv="pdf" data-id="${i.id}">PDF</button></td></tr>`).join("")}</tbody></table></div></details>` : "";
     const sent = shown.filter(i => i.sent_at && !i.draft).sort((a, b) => String(b.sent_at).localeCompare(String(a.sent_at)));
     $("inv-sent").innerHTML = `<details class="card" style="margin-bottom:16px"><summary><strong>✉ Per E-Mail verschickt (${sent.length})</strong> <span class="small muted">– wer hat eine Rechnung oder Quittung bekommen (${$("inv-month").selectedOptions[0] ? esc($("inv-month").selectedOptions[0].textContent.replace(/ \(\d+\)$/, "")) : ""})</span></summary>
       ${sent.length ? `<div class="table-wrap"><table><thead><tr><th>Gesendet am</th><th>Empfänger</th><th>Beleg</th><th>an E-Mail</th><th>Status</th></tr></thead><tbody>
-      ${sent.map(i => `<tr><td>${new Date(i.sent_at).toLocaleDateString("de-DE")}</td><td><strong>${esc(billName(i))}</strong></td>
+      ${sent.map(i => `<tr><td>${new Date(i.sent_at).toLocaleDateString("de-DE")}</td><td><strong>${invWho(i)}</strong></td>
         <td>${i.type === "quittung" ? "Quittung" : "Rechnung"} ${esc(i.number)} · ${eur(i.total)}</td><td class="small">${esc(i.sent_to || "")}</td><td>${INV_STATUS[i.status]} <button class="btn btn-sm btn-ghost" type="button" data-show-mail="${i.id}" data-reg="${i.registration_id || ""}" data-who="${esc(billName(i))}">📄 Text</button></td></tr>`).join("")}
       </tbody></table></div>` : '<p class="muted small">In dieser Auswahl wurde noch nichts per E-Mail verschickt.</p>'}</details>`;
     const MONTH_NAME = d => new Date(d + "T12:00").toLocaleDateString("de-DE", { month: "long", year: "numeric" });
@@ -4687,7 +4703,7 @@
         <td><strong>${esc(i.number)}</strong>${i.draft ? '<br><span class="small muted">Nummer folgt beim Abgleich</span>' : ""}</td>
         <td>${new Date(i.issued_on + "T12:00").toLocaleDateString("de-DE")}</td>
         <td>${i.type === "quittung" ? "Quittung" : "Rechnung"}</td>
-        <td>${esc(billName(i))}${!isConfirmed(i) && i.status !== "storniert" ? `<br><span class="small" style="color:var(--danger)">nicht bestätigt – nicht im Download</span> <button class="btn btn-sm btn-ghost" data-inv="confirm" data-id="${i.id}">✓ Bestätigen</button>` : forOffice(i) ? "" : '<br><span class="small muted">nicht auf der Teilnehmerliste – nicht im Download</span>'}${i.registration_id ? "" : `<br><button class="btn btn-sm" data-inv="link" data-id="${i.id}">Schüler zuordnen</button>`}</td>
+        <td>${invWho(i)}${!isConfirmed(i) && i.status !== "storniert" ? `<br><span class="small" style="color:var(--danger)">nicht bestätigt – nicht im Download</span> <button class="btn btn-sm btn-ghost" data-inv="confirm" data-id="${i.id}">✓ Bestätigen</button>` : forOffice(i) ? "" : '<br><span class="small muted">nicht auf der Teilnehmerliste – nicht im Download</span>'}${i.registration_id ? "" : `<br><button class="btn btn-sm" data-inv="link" data-id="${i.id}">Schüler zuordnen</button>`}</td>
         <td><strong>${eur(i.total)}</strong></td>
         <td>${INV_STATUS[i.status]}${i.sent_at ? `<br><span class="mail-badge" title="${esc(i.sent_to || "")}">✉ gesendet ${new Date(i.sent_at).toLocaleDateString("de-DE")}</span>` : ""}${i.printed_at ? `<br><span class="small muted">🖨 gedruckt ${new Date(i.printed_at).toLocaleDateString("de-DE")}</span>` : ""}${!issued(i) && i.status !== "storniert" ? `<br><span class="small muted">noch nicht gesendet/gedruckt vermerkt</span> <button class="btn btn-sm btn-ghost" data-inv="printed" data-id="${i.id}">🖨 wurde gedruckt</button>` : ""}${i.status === "verzichtet" && i.waive_note ? `<br><span class="small muted">Grund: ${esc(i.waive_note)}</span>` : ""}</td>
         <td><div class="btn-row">
