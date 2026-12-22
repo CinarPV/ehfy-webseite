@@ -543,7 +543,7 @@
     $("p-rows").innerHTML = sorted.length ? sorted.map(r => `
       <tr class="${r.status === "storniert" ? "is-past" : ""}">
         <td>${r.status === "storniert" ? "" : ++n}</td>
-        <td><strong>${esc(r.last_name)}, ${esc(r.first_name)}</strong></td>
+        <td><strong>${kkName(r, `${esc(r.last_name)}, ${esc(r.first_name)}`)}</strong></td>
         <td>${r.birth_date ? new Date(r.birth_date + "T12:00").toLocaleDateString("de-DE") : "–"}</td>
         <td>${pkgLabel(r.package)}</td>
         <td class="small">${r.street ? `${esc(r.street)}<br>${esc(r.zip || "")} ${esc(r.city || "")}<br>` : ""}${r.email ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : ""}${r.phone ? `<br><a href="tel:${esc(r.phone)}">${esc(r.phone)}</a>` : ""}</td>
@@ -1595,7 +1595,10 @@
       <span class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-eh-pr="${r.id}">🖨</button><button class="btn btn-sm" type="button" data-eh-ok="${r.id}">✓ Ist geschrieben</button></span></div>`; }).join("");
     d.showModal();
   }
+  // Name, der die Karteikarte öffnet
+  function kkName(r, text) { return `<span class="kk-name" data-card="${r.id}" role="button" tabindex="0" title="Karteikarte öffnen">${text}</span>`; }
   function refreshViews() {
+    if (!$("pay-view").classList.contains("hidden")) loadPayments().catch(() => {});
     if (!$("sehtest-view").classList.contains("hidden")) loadSehtests();
     if (!$("students-view").classList.contains("hidden")) loadStudents();
     if (!$("start-view").classList.contains("hidden") || !$("attendance-view").classList.contains("hidden")) loadCourses();
@@ -1937,7 +1940,8 @@
         ${line("Sehhilfe", AID_LABEL[aidKind(r)] || "–")}
         ${line("Datum", day ? birthText(day) : "–")}
         ${line("Bezahlt", r.payment_method ? esc(payLabel(r.payment_method)) : '<span style="color:var(--danger)">nein</span>')}
-      </table>${ok ? '<p class="small muted" style="margin-top:8px">Erst die Bescheinigung mit diesen Angaben schreiben, dann bestätigen.</p>' : `<p class="small muted">Sehtest durchgeführt und abgeschlossen: nicht bestanden. Keine Sehtest-Bescheinigung, Protokoll aufbewahren.</p>${ehDue(r) ? '<p style="margin:6px 0 0"><strong>Die Erste-Hilfe-Bescheinigung bekommt der Schüler trotzdem.</strong></p>' : ""}`}`;
+      </table>${ok ? '<p class="small muted" style="margin-top:8px">Erst die Bescheinigung mit diesen Angaben schreiben, dann bestätigen.</p>' : `<p class="small muted">Sehtest durchgeführt und abgeschlossen: nicht bestanden. Keine Sehtest-Bescheinigung, Protokoll aufbewahren.</p>${ehDue(r) ? '<p style="margin:6px 0 0"><strong>Die Erste-Hilfe-Bescheinigung bekommt der Schüler trotzdem.</strong></p>' : ""}`}
+      ${ehDue(r) ? `<label class="cs-eh"><input type="checkbox" id="cs-eh" checked> <span><strong>Erste-Hilfe-Bescheinigung ist auch geschrieben</strong> – wird beim Bestätigen gleich mit abgehakt</span></label>` : ""}`;
     $("cs-error").textContent = "";
     $("cs-done").textContent = ok ? "✓ Bescheinigung ist geschrieben – bestätigen" : "✓ Erledigt";
     $("cs-done").disabled = ok && !r.sehtest_nr;
@@ -1945,9 +1949,10 @@
       $("cs-done").disabled = true;
       try {
         if (ok && !r.sehtest_nr) { $("cs-error").textContent = "Ohne feste Nummer kann nicht bestätigt werden. Bitte erst synchronisieren."; return; }
-        if (ok && !r.sehtest_issued_at) await db.updateRegistration(r.id, { sehtest_issued_at: new Date().toISOString() });
+        const now = new Date().toISOString(), withEh = ehDue(r) && $("cs-eh") && $("cs-eh").checked;
+        const patch = { ...(ok && !r.sehtest_issued_at ? { sehtest_issued_at: now } : {}), ...(withEh ? { eh_cert_at: now } : {}) };
+        if (Object.keys(patch).length) await db.updateRegistration(r.id, patch);
         d.close();
-        if (!ok && ehDue(r)) await ehAsk([r], true);
       } catch (e) { $("cs-error").textContent = e.message; }
       finally { $("cs-done").disabled = false; }
     };
@@ -2034,7 +2039,7 @@
   };
   const isPaid = (r, invs) => !!r.payment_method && !billState(r, invs);
   const unpaidTag = (r, invs, cls = "pay-tag unpaid") => { const s = billState(r, invs); return `<span class="${cls}">${s === "offen" ? "Rechnung offen" : s === "verzichtet" ? "verzichtet (nicht bezahlt)" : "Nicht bezahlt"}</span>`; };
-  const payOnly = r => `<div class="att-btns pay-row">${isPaid(r) ? '<span class="pay-tag paid">✓ Bezahlt</span>' : unpaidTag(r)}${PAY_KINDS.map(([k, l]) =>
+  const payOnly = (r, invs) => `<div class="att-btns pay-row">${isPaid(r, invs) ? '<span class="pay-tag paid">✓ Bezahlt</span>' : unpaidTag(r, invs)}${PAY_KINDS.map(([k, l]) =>
       `<button class="btn btn-sm btn-ghost att-btn ${r.payment_method === k ? "on-paid" : ""}" type="button" data-pay="${k}" aria-pressed="${r.payment_method === k}">${l}</button>`).join("")}
     <label class="small onlist"><input type="checkbox" data-onlist ${r.on_list ? "checked" : ""}> Auf Teilnehmerliste</label></div>`;
   // ---------- Kurs-Abrechnung (ganz unten bei jedem Kurs): mit/ohne Sehtest, Geld je Zahlart, gesamt ----------
@@ -2237,7 +2242,7 @@
     let rows = "", fees = "", sum = 0, sumOpen = 0, own = 0, nPaid = 0, nOpen = 0;
     // Eine Karte je Person: links Name und Angaben, rechts Betrag und Status – sauber getrennt
     const card = (r, amount, paid, label, info, docs) => `<div class="pay-card ${paid ? "is-paid" : "is-open"}">
-        <div class="pay-who"><strong>${esc(r.last_name)}, ${esc(r.first_name)}</strong>
+        <div class="pay-who"><strong>${kkName(r, `${esc(r.last_name)}, ${esc(r.first_name)}`)}</strong>
           <span class="pay-info">${info}</span>
           ${docs ? `<span class="pay-docs">${docs}</span>` : ""}</div>
         <div class="pay-amount"><b>${eur(amount)}</b><span class="chip ${paid ? "ok" : "no"}">${label}</span></div>
@@ -2279,7 +2284,7 @@
     $("pay-due").innerHTML = dueRegs.length ? `<section class="pay-due"><h3 class="pay-h" style="margin-top:0">Noch nicht bezahlt – alle Kurse (${dueRegs.length} · ${eur(sum)})</h3>
       <div class="field" style="margin:0 0 8px"><input id="pay-due-q" type="search" placeholder="Name suchen …" autocomplete="off"></div>
       ${dueRegs.map(r => { const inv = courseBill(r, dueInvs); return `<div class="pay-card is-open" data-due="${r.id}" data-q="${esc(`${r.first_name} ${r.last_name}`.toLowerCase())}">
-        <div class="pay-who"><strong>${esc(r.last_name)}, ${esc(r.first_name)}</strong>
+        <div class="pay-who"><strong>${kkName(r, `${esc(r.last_name)}, ${esc(r.first_name)}`)}</strong>
           <span class="pay-info">Kurs ${shortDay(byId[r.course_id].starts_at)} · ${r.payment_method ? esc(payLabel(r.payment_method)) : "noch keine Zahlart"}${inv ? ` · Rechnung ${esc(inv.number || "Entwurf")}` : ""}</span>
           <span class="att-btns" style="margin-top:6px"><button class="btn btn-sm" type="button" data-due-paid>✓ Geld eingegangen</button><button class="btn btn-sm btn-ghost" type="button" data-due-waive>Kulanz / verzichten</button></span></div>
         <div class="pay-amount"><b>${eur(priceOf(r))}</b><span class="chip no">offen</span></div></div>`; }).join("")}</section>`
@@ -2347,7 +2352,7 @@
   function attRow(r) {
     const late = lateCancel(r), away = absent(r);
     return `<div class="att-row" data-att="${r.id}">
-      <div class="att-name">${esc(r.first_name)} ${esc(r.last_name)}${late ? ' <span class="small muted">(zu spät abgesagt)</span>' : ""}${dupTag(r)}
+      <div class="att-name">${kkName(r, `${esc(r.first_name)} ${esc(r.last_name)}`)}${late ? ' <span class="small muted">(zu spät abgesagt)</span>' : ""}${dupTag(r)}
         <span class="small muted" style="display:block;font-weight:400">geb. ${birthText(r.birth_date)}${r.sehtest_id_no ? ` · Ausweis-Nr. ${esc(r.sehtest_id_no)}` : ""}${r.package === "komplett" ? " · <strong>Sehtest gebucht</strong>" : ""}</span>${away ? "" : debtTag(r)}</div>
       ${late ? "" : `<div class="att-btns">
         <button class="btn btn-sm btn-ghost att-btn ${r.status === "teilgenommen" ? "on-yes" : ""}" type="button" data-mark="teilgenommen" aria-pressed="${r.status === "teilgenommen"}">✓ Da</button>
@@ -2399,7 +2404,7 @@
   // ---------- Kurstag: drei Seiten – Anwesenheit, Sehtest, Bezahlung ----------
   let attTab = (() => { try { return localStorage.getItem("ehfy-att-tab") || "anwesenheit"; } catch (e) { return "anwesenheit"; } })();
   const isST = r => r.package === "komplett" || r.sehtest_only || !!r.sehtest_nr || r.sehtest_passed != null;
-  const nameBlock = (r, extra = "") => `<div class="att-name">${esc(r.first_name)} ${esc(r.last_name)}${lateCancel(r) ? ' <span class="small muted">(zu spät abgesagt)</span>' : ""}${dupTag(r)}
+  const nameBlock = (r, extra = "", noCard) => `<div class="att-name">${noCard ? `${esc(r.first_name)} ${esc(r.last_name)}` : kkName(r, `${esc(r.first_name)} ${esc(r.last_name)}`)}${lateCancel(r) ? ' <span class="small muted">(zu spät abgesagt)</span>' : ""}${dupTag(r)}
       <span class="small muted" style="display:block;font-weight:400">geb. ${birthText(r.birth_date)}${extra}</span>${absent(r) ? "" : debtTag(r)}</div>`;
   // Anwesenheit: da / nicht da, Sehtest ja / nein
   // Per QR-Code am Kurstag selbst eingetragen und unterschrieben = da (keine Anwesenheit nötig)
@@ -2410,7 +2415,7 @@
       ${late ? "" : qrHere(r) ? '<div class="att-btns"><span class="chip ok">✓ da – selbst eingetragen und unterschrieben (QR-Code)</span></div>' : `<div class="att-btns">
         <button class="btn btn-sm btn-ghost att-btn ${r.status === "teilgenommen" ? "on-yes" : ""}" type="button" data-mark="teilgenommen" aria-pressed="${r.status === "teilgenommen"}">✓ Da</button>
         <button class="btn btn-sm btn-ghost att-btn ${r.status === "nicht_erschienen" ? "on-no" : ""}" type="button" data-mark="nicht_erschienen" aria-pressed="${r.status === "nicht_erschienen"}">✗ Nicht da</button></div>`}
-      ${away ? `<div class="att-fee">${feeControls(r)}</div><div class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-att-free style="color:var(--danger)">Rechtzeitig abgesagt – ohne Gebühr löschen</button></div>` : pkgRow(r) + (ehBtn(r) ? `<div class="att-chips">${ehBtn(r)}</div>` : "")}
+      ${away ? `<div class="att-fee">${feeControls(r)}</div><div class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-att-free style="color:var(--danger)">Rechtzeitig abgesagt – ohne Gebühr löschen</button></div>` : pkgRow(r) + payOnly(r) + (ehBtn(r) ? `<div class="att-chips">${ehBtn(r)}</div>` : "")}
       ${away ? "" : `<details class="att-more" data-more="${r.id}" ${attMoreOpen.has(r.id) ? "open" : ""}><summary class="small">Daten ändern, löschen …</summary>
         ${qrHere(r) ? '<div class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-mark="nicht_erschienen">Doch nicht da</button></div>' : ""}
         <div class="att-btns"><button class="btn btn-sm" type="button" data-reg-edit>✎ Daten ändern (Name, Adresse, Geburtsdatum …)</button><button class="btn btn-sm btn-ghost" type="button" data-att-del style="color:var(--danger)">✕ Schüler komplett löschen (z. B. doppelt eingetragen)</button></div></details>`}
@@ -2426,7 +2431,7 @@
     const cert = r.sehtest_passed === true && r.sehtest_nr && !r.sehtest_void_at
       ? `<button class="chip-btn ${r.sehtest_issued_at ? "on" : ""}" type="button" data-st-issued aria-pressed="${!!r.sehtest_issued_at}">📄 ${r.sehtest_issued_at ? "Sehtest-Bescheinigung geschrieben ✓" : "Sehtest-Bescheinigung schreiben ›"}</button>` : "";
     return `<div class="att-row" data-att="${r.id}">
-      <button class="st-pick" type="button" data-st-run>${nameBlock(r, `${r.sehtest_id_no ? ` · Ausweis-Nr. ${esc(r.sehtest_id_no)}` : ' · <span style="color:var(--danger)">Ausweis-Nr. fehlt</span>'}`)}<span class="st-pick-go">${r.sehtest_passed != null ? "Öffnen ›" : "Sehtest ›"}</span></button>
+      <button class="st-pick" type="button" data-st-run>${nameBlock(r, `${r.sehtest_id_no ? ` · Ausweis-Nr. ${esc(r.sehtest_id_no)}` : ' · <span style="color:var(--danger)">Ausweis-Nr. fehlt</span>'}`, true)}<span class="st-pick-go">${r.sehtest_passed != null ? "Öffnen ›" : "Sehtest ›"}</span></button>
       <div class="att-chips">${state}${isPaid(r) ? `<span class="chip ok">✓ ${esc(payLabel(r.payment_method))}</span>` : unpaidTag(r, null, "chip no")}${cert}
         <button class="btn btn-sm btn-ghost" type="button" data-st-print>Protokoll</button>
         ${r.sehtest_nr && !r.sehtest_void_at ? '<button class="btn btn-sm btn-ghost" type="button" data-st-again>Neuer Sehtest</button><button class="btn btn-sm btn-ghost" type="button" data-st-void style="color:var(--danger)">Ausschuss</button>' : ""}</div>
@@ -2460,7 +2465,7 @@
     const sub = off ? "ABGESAGT" : `${list.length} angemeldet · ${yes} da · ${no} nicht da${todo ? ` · <span style="color:var(--danger)">${todo}</span>` : " · ✓ alles erledigt"}`;
     let body = "";
     if (open) {
-      if (off) body = courseTools(c) + list.map(r => `<div class="att-row"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)}</div></div>`).join("");
+      if (off) body = courseTools(c) + list.map(r => `<div class="att-row"><div class="att-name">${kkName(r, `${esc(r.first_name)} ${esc(r.last_name)}`)}</div></div>`).join("");
       else if (attTab === "sehtest") {
         const st = list.filter(r => !absent(r) && isST(r)), rest = list.filter(r => !absent(r) && !isST(r));
         body = (st.length ? st.map(rowST).join("") : '<p class="small muted">Niemand mit Sehtest. Auf der Seite „Anwesenheit“ bei „Mit Sehtest“ antippen.</p>')
@@ -2473,7 +2478,7 @@
             ${b("dokumentation", "📄 Dokumentation (§ 68 FeV)")}${b("datenblatt", "Teilnehmerdatenblätter (alle, mit Dokumentation)")}${b("protokolle", "Sehtest-Protokolle (alle)")}
             ${b("bescheinigung", "Bescheinigungen (alle)")}${b("quittung", "Quittungen (Bar)")}${b("rechnung", "Rechnungen (PayPal/Überweisung)")}${b("teilnehmerliste", "Teilnehmerliste")}</div></div>
           <h4 style="margin:16px 0 4px">Einzeln je Schüler</h4>`
-          + (here.length ? here.map(r => `<div class="att-row" data-att="${r.id}"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)}<span class="small muted" style="display:block;font-weight:400">geb. ${birthText(r.birth_date)}</span></div>
+          + (here.length ? here.map(r => `<div class="att-row" data-att="${r.id}"><div class="att-name">${kkName(r, `${esc(r.first_name)} ${esc(r.last_name)}`)}<span class="small muted" style="display:block;font-weight:400">geb. ${birthText(r.birth_date)}</span></div>
             <div class="att-btns"><button class="btn btn-sm btn-ghost" type="button" data-one-print="datenblatt">Datenblatt</button><button class="btn btn-sm btn-ghost" type="button" data-one-print="bescheinigung">Bescheinigung</button>${isST(r) ? '<button class="btn btn-sm btn-ghost" type="button" data-st-print>Sehtest-Protokoll</button>' : ""}${billBtns(r, attInvs)}</div></div>`).join("")
             : '<p class="small muted">Noch niemand da.</p>');
       } else if (attTab === "bezahlung") {
@@ -2494,7 +2499,7 @@
     else if (f) { info = `Angemeldet für ${shortDay(courseOf(f).starts_at)}.`; action = '<button class="btn btn-sm" type="button" data-fee="came">✓ Ist gekommen</button><button class="btn btn-sm btn-ghost" type="button" data-fee="notcame" style="color:var(--danger)">✗ Nicht gekommen</button>'; }
     else if (localDate(new Date()) > r.chance_until) { info = `Frist am ${shortDay(r.chance_until)} abgelaufen, nicht angemeldet.`; action = `<button class="btn btn-sm" type="button" data-fee="bill">Rechnung ${FEE} € senden</button>`; }
     else { info = `Frist bis ${shortDay(r.chance_until)}.`; }
-    return `<div class="att-row" data-att="${r.id}"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)} <span class="small muted">(Kurs ${shortDay(c.starts_at)})</span></div><div class="att-fee"><span class="small">${info}</span> ${action}</div>${feeActs(r, action.includes('data-fee="waive"') ? ["paid", "unpaid", "done"] : ["paid", "waive", "unpaid", "done"])}</div>`;
+    return `<div class="att-row" data-att="${r.id}"><div class="att-name">${kkName(r, `${esc(r.first_name)} ${esc(r.last_name)}`)} <span class="small muted">(Kurs ${shortDay(c.starts_at)})</span></div><div class="att-fee"><span class="small">${info}</span> ${action}</div>${feeActs(r, action.includes('data-fee="waive"') ? ["paid", "unpaid", "done"] : ["paid", "waive", "unpaid", "done"])}</div>`;
   }
   // Alle Knöpfe zum Klären einer Ausfallgebühr in einer Leiste (je nach Stand die passenden)
   const FEE_BTN = {
@@ -2568,7 +2573,7 @@
     const byDay = (a, b) => courseOf(b).starts_at.localeCompare(courseOf(a).starts_at);
     const closed = attRegs.filter(r => ["bezahlt", "erlassen", "erledigt"].includes(r.fee_state) && courseOf(r) && !twinFirst(r));
     const twinNote = r => { const x = missedBefore(r); return x && x.fee_state === r.fee_state && r.fee_state ? ` <span class="small muted">+ Kurs ${shortDay(courseOf(x).starts_at)} · 2 Ausfallgebühren (${2 * FEE} €)</span>` : ""; };
-    const row = (r, inner, keys) => `<div class="att-row" data-att="${r.id}"><div class="att-name">${esc(r.first_name)} ${esc(r.last_name)} <span class="small muted">(Kurs ${shortDay(courseOf(r).starts_at)})</span>${twinNote(r)}</div><div class="att-fee">${inner}${r.fee_state ? ' <button class="btn btn-sm btn-ghost" type="button" data-mails>✉ Gesendete Schreiben</button>' : ""}</div>${feeActs(r, keys)}</div>`;
+    const row = (r, inner, keys) => `<div class="att-row" data-att="${r.id}"><div class="att-name">${kkName(r, `${esc(r.first_name)} ${esc(r.last_name)}`)} <span class="small muted">(Kurs ${shortDay(courseOf(r).starts_at)})</span>${twinNote(r)}</div><div class="att-fee">${inner}${r.fee_state ? ' <button class="btn btn-sm btn-ghost" type="button" data-mails>✉ Gesendete Schreiben</button>' : ""}</div>${feeActs(r, keys)}</div>`;
     const section = (title, hint, list, html) => `<article class="card att-card" style="margin-bottom:14px"><h3 style="margin-top:0">${title} (${list.length})</h3><p class="small muted" style="margin:0 0 6px">${hint}</p>${list.length ? list.sort(byDay).map(html).join("") : '<p class="small muted">Niemand.</p>'}</article>`;
     $("fee-list").innerHTML =
       section("Rechnung gesendet – Zahlung offen", "Wenn bezahlt ist: „Bezahlt“ drücken. Dann verschwindet die Person aus der Liste, und die Rechnung steht auf bezahlt.", bills,
@@ -3012,6 +3017,8 @@
         <button class="btn btn-sm btn-ghost att-btn ${r.status === "nicht_erschienen" ? "on-no" : ""}" type="button" data-mark="nicht_erschienen" aria-pressed="${r.status === "nicht_erschienen"}">✗ Nicht da</button>
       </div>` : ""}
       ${c && !c.virtual && absent(r) ? `<div class="att-fee">${feeControls(r)}</div>` : ""}
+      ${!off && !c.virtual && !absent(r) ? `${r.sehtest_only ? "" : pkgRow(r)}<div class="small" style="margin:6px 0 2px">Betrag: <strong>${eur(priceOf(r))}</strong>${r.discount ? ` <span class="muted">(Gutschein − ${eur(r.discount)}${r.discount_note ? ": " + esc(r.discount_note) : ""})</span>` : ""}</div>${payOnly(r, studentInvs)}` : ""}
+      ${!off && ehBtn(r) ? `<div class="att-chips">${ehBtn(r)}</div>` : ""}
       ${isST(r) ? `<div class="btn-row"><button class="btn btn-sm" type="button" data-st-run>${runLabel}</button>${issuedBtn(r)}</div>` : ""}
       ${off ? "" : `<div class="btn-row">
         <button class="btn btn-sm btn-ghost" type="button" data-sc-print="bescheinigung">Bescheinigung</button>
@@ -3086,12 +3093,14 @@
       await loadStudents();
     } catch (e) { $("sc-error").textContent = e.message; }
   });
-  $("sc-list").addEventListener("change", async ev => {
+  const scShow = msg => { $("sc-error").textContent = msg; };
+  $("sc-list").addEventListener("change", ev => studentChange(ev, loadStudents, scShow));
+  async function studentChange(ev, refresh, show) {
     const disc = discountField(ev.target);
     if (disc) {
       disc.blur();
-      try { await saveDiscount(disc, disc.closest("[data-reg]").dataset.reg); await loadStudents(); }
-      catch (e) { $("sc-error").textContent = e.message; }
+      try { await saveDiscount(disc, disc.closest("[data-reg]").dataset.reg); await refresh(); }
+      catch (e) { show(e.message); }
       return;
     }
     const mv = ev.target.closest("select[data-sc-move]");
@@ -3099,8 +3108,8 @@
       const r = studentRegs.find(x => x.id === mv.closest("[data-reg]").dataset.reg), to = courses.find(x => x.id === mv.value);
       if (!r || !to || to.id === r.course_id) return;
       if (!confirm(`${r.first_name} ${r.last_name} auf ${dayText(to.starts_at)} (${to.location}) verschieben?`)) { mv.value = r.course_id; return; }
-      try { await db.updateRegistration(r.id, { course_id: to.id }); await loadStudents(); await loadCourses(); }
-      catch (e) { $("sc-error").textContent = e.message; }
+      try { await db.updateRegistration(r.id, { course_id: to.id }); await refresh(); await loadCourses(); }
+      catch (e) { show(e.message); }
       return;
     }
     const input = ev.target.closest("input[data-sehtest]");
@@ -3109,14 +3118,18 @@
     input.blur();
     try {
       await db.updateRegistration(id, input.value ? { sehtest_on: input.value, sehtest_none: false } : { sehtest_on: null, sehtest_none: true });
-      await loadStudents();
-    } catch (e) { $("sc-error").textContent = e.message; }
-  });
-  $("sc-list").addEventListener("click", async ev => {
+      await refresh();
+    } catch (e) { show(e.message); }
+  }
+  $("sc-list").addEventListener("click", ev => studentClick(ev, loadStudents, scShow));
+  async function studentClick(ev, loadStudents, show) {
     const box = ev.target.closest("[data-reg]");
     if (!box) return;
     const r = studentRegs.find(x => x.id === box.dataset.reg);
-    const show = msg => { $("sc-error").textContent = msg; };
+    if (!r) return;
+    // Zahlung, Teilnehmerliste, mit/ohne Sehtest, Erste-Hilfe-Bescheinigung
+    try { if (await payClick(ev, r)) { await loadStudents(); return; } } catch (e) { show(e.message); return; }
+    if (ev.target.closest("[data-eh-cert]")) return toggleEh(r).then(loadStudents).catch(e => show(e.message));
     if (ev.target.closest("[data-st-print]")) return sehtestPdf(r, courseFor(r), show);
     if (ev.target.closest("[data-st-run]")) return openSehtest(r, courseFor(r), loadStudents).catch(e => show(e.message));
     if (ev.target.closest("[data-st-again]")) return againSehtest(r, loadStudents).catch(e => show(e.message));
@@ -3129,7 +3142,7 @@
       return;
     }
     if (ev.target.closest("[data-mark],[data-fee]")) {
-      await attendanceAction(ev.target, r, $("sc-error"));
+      await attendanceAction(ev.target, r, { set textContent(v) { show(v); } });
       await loadStudents();
       return;
     }
@@ -3175,6 +3188,116 @@
         await loadStudents();
       } catch (e) { show(e.message); }
     }
+  }
+
+  // ---------- Karteikarte: Tipp auf einen Namen (egal wo) öffnet alles zu dieser Person ----------
+  // Gleiche Inhalte und Knöpfe wie die Schülerkarte: Kurs, Da/Nicht da, Zahlung, Betrag, Belege (erstellen, öffnen,
+  // per E-Mail senden, korrigieren), Bescheinigungen, Sehtest und Protokoll, Ausfallgebühr/Kulanz, Daten ändern.
+  let kkId = null;
+  const kkShow = msg => { const e = $("kk-error"); if (e) e.textContent = msg; };
+  async function kkLoad() {
+    const [regsAll, list] = await Promise.all([db.listAllRegistrations(), db.listCourses()]);
+    studentRegs = regsAll;
+    studentCourses = Object.fromEntries(list.map(c => [c.id, c]));
+    studentInvs = await db.invoicesForRegistrations(regsAll.map(r => r.id)).catch(() => []);
+  }
+  const personKey = r => `${r.last_name}|${r.first_name}|${r.birth_date || ""}`.toLowerCase().trim();
+  function kkRender() {
+    const r = studentRegs.find(x => x.id === kkId);
+    if (!r) { $("kk-body").innerHTML = '<p class="muted">Dieser Eintrag ist nicht mehr vorhanden.</p>'; return; }
+    const when = x => { const c = courseFor(x); return c ? c.starts_at : ""; };
+    const entries = studentRegs.filter(x => personKey(x) === personKey(r)).sort((a, b) => when(b).localeCompare(when(a)));
+    const addr = [r.street, [r.zip, r.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+    $("kk-title").textContent = `${r.last_name}, ${r.first_name}`;
+    $("kk-body").innerHTML = `<p class="small" style="margin:0 0 4px">geb. <strong>${birthText(r.birth_date)}</strong>${r.email ? ` · <a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : ' · <span class="muted">keine E-Mail</span>'}${r.phone ? ` · <a href="tel:${esc(r.phone)}">${esc(r.phone)}</a>` : ""}</p>
+      <p class="small" style="margin:0 0 8px">${addr ? esc(addr) : '<span style="color:var(--danger)">Adresse fehlt</span>'} <button class="btn btn-sm btn-ghost" type="button" data-kk-edit="${r.id}">✎ Daten ändern</button></p>
+      ${kkGlance(r)}
+      <details class="kk-more"><summary class="small"><strong>Verlauf: alle Kurse, Sehtests und Belege dieser Person</strong></summary>${quickInfo(entries)}</details>
+      <h4 class="kk-h">Ändern und erledigen</h4>
+      ${[r, ...entries.filter(x => x.id !== r.id)].map(x => `<article class="sc-person kk-entry">${studentEntry(x)}</article>`).join("")}`;
+  }
+  // „Auf einen Blick“: Kurs, Teilnahme, Sehtest, bezahlt (wie, wann), Bescheinigungen
+  function kkGlance(r) {
+    const c = courseFor(r), day = v => v ? birthText(String(v).slice(0, 10)) : "";
+    const ok = t => `<span class="qi-ok">✓ ${t}</span>`, no = t => `<span class="qi-no">✗ ${t}</span>`;
+    const isFee = i => String(i.items?.[0]?.text || "").startsWith("Ausfallgebühr");
+    const invs = studentInvs.filter(i => i.registration_id === r.id && !i.draft && i.status !== "storniert" && !isFee(i));
+    const bill = invs.find(i => i.type === "rechnung"), rec = invs.find(i => i.type === "quittung");
+    const kurs = c && !c.virtual ? `${dayText(c.starts_at)} · ${esc(c.location)}${c.status === "abgesagt" ? " · <strong>abgesagt</strong>" : ""}` : r.sehtest_only ? "nur Sehtest, kein Kurs" : c ? `angemeldet für ${birthText(r.legacy_course_date)}` : "–";
+    const past = c && !c.virtual && new Date(c.starts_at) < new Date();
+    const teil = r.status === "teilgenommen" ? ok("teilgenommen") : r.status === "nicht_erschienen" ? no("nicht erschienen") : r.status === "storniert" ? no("abgemeldet") : past ? "<span>noch nicht abgehakt</span>" : "<span>angemeldet</span>";
+    const seh = r.sehtest_void_at ? "<span>Ausschuss</span>"
+      : r.sehtest_passed === true ? ok(`bestanden${r.sehtest_nr ? ` · Nr. <strong>${esc(r.sehtest_nr)}</strong>` : ""}${r.sehtest_on ? ` · ${day(r.sehtest_on)}` : ""}`)
+      : r.sehtest_passed === false ? no(`nicht bestanden${r.sehtest_nr ? ` · Nr. ${esc(r.sehtest_nr)}` : ""}${r.sehtest_on ? ` · ${day(r.sehtest_on)}` : ""}`)
+      : isST(r) ? "<span>gebucht, noch nicht gemacht</span>" : '<span class="muted">kein Sehtest</span>';
+    const st = billState(r, studentInvs);
+    const when = (bill && bill.paid_on) || (rec && rec.issued_on);
+    const paid = absent(r) ? '<span class="muted">– (nicht teilgenommen)</span>'
+      : isPaid(r, studentInvs) ? ok(`bezahlt · ${esc(payLabel(r.payment_method))}${when ? ` am ${day(when)}` : ' <span class="muted">(Datum nicht erfasst)</span>'} · ${eur(priceOf(r))}${rec ? ` · Quittung ${esc(rec.number)}` : bill ? ` · Rechnung ${esc(bill.number)}` : ""}`)
+      : st === "offen" ? no(`nicht bezahlt – Rechnung ${esc(bill.number)} offen seit ${day(bill.issued_on)} · ${eur(priceOf(r))}`)
+      : st === "verzichtet" ? no(`verzichtet${bill && bill.waive_note ? " (" + esc(bill.waive_note) + ")" : ""}`)
+      : no(`nicht bezahlt · ${eur(priceOf(r))}`);
+    const eh = r.sehtest_only ? '<span class="muted">– (nur Sehtest)</span>' : r.eh_cert_at ? ok(`geschrieben am ${day(r.eh_cert_at)}`) : r.status === "teilgenommen" ? no("noch nicht geschrieben") : '<span class="muted">–</span>';
+    const stc = r.sehtest_passed === true && !r.sehtest_void_at ? (r.sehtest_issued_at ? ok(`geschrieben am ${day(r.sehtest_issued_at)}`) : no("noch nicht geschrieben")) : '<span class="muted">–</span>';
+    const fee = absent(r) ? `<div><label>Ausfallgebühr</label>${r.fee_state === "bezahlt" ? ok("bezahlt") : r.fee_state === "erlassen" ? ok("gutgeschrieben (Kulanz)") : r.fee_state === "erledigt" ? "<span>erledigt</span>" : r.fee_state === "rechnung" ? no("Rechnung gesendet, offen") : r.fee_state === "chance" ? `<span>zweite Chance bis ${day(r.chance_until)}</span>` : r.fee_state === "unbezahlt" ? no("nicht bezahlt") : no("noch nicht angeschrieben")}</div>` : "";
+    return `<div class="kk-glance">
+      <div><label>Kurs</label><strong>${kurs}</strong></div>
+      <div><label>Teilgenommen</label>${teil}</div>
+      <div><label>Sehtest</label>${seh}</div>
+      <div><label>Bezahlt</label>${paid}</div>
+      <div><label>EH-Bescheinigung</label>${eh}</div>
+      <div><label>Sehtest-Bescheinigung</label>${stc}</div>${fee}
+    </div>`;
+  }
+  async function kkRefresh() { await kkLoad(); kkRender(); }
+  function kkDialog() {
+    let d = $("kk-dialog");
+    if (d) return d;
+    d = document.createElement("dialog");
+    d.id = "kk-dialog"; d.className = "kk-dlg";
+    d.innerHTML = `<div class="kk-bar"><h3 id="kk-title" style="margin:0"></h3><button class="btn btn-sm btn-ghost" type="button" id="kk-x">✕ Schließen</button></div>
+      <p class="form-error" id="kk-error" role="alert"></p><div id="kk-body"></div>`;
+    document.body.appendChild(d);
+    $("kk-x").onclick = () => d.close();
+    closeOutside(d, () => d.close());
+    // Protokoll aus der Auskunft oben
+    d.addEventListener("click", ev => {
+      const b = ev.target.closest("[data-qi-proto]");
+      if (!b) return;
+      ev.stopPropagation();
+      const r = studentRegs.find(x => x.id === b.dataset.qiProto);
+      if (r) sehtestPdf(r, courseFor(r), kkShow);
+    }, true);
+    d.addEventListener("click", ev => {
+      const ed = ev.target.closest("[data-kk-edit]");
+      if (ed) { const r = studentRegs.find(x => x.id === ed.dataset.kkEdit); if (r) openEdit(r); return; }
+      kkShow("");
+      studentClick(ev, kkRefresh, kkShow);
+    });
+    d.addEventListener("change", ev => studentChange(ev, kkRefresh, kkShow));
+    d.addEventListener("close", () => { kkId = null; refreshViews(); });
+    // Nach „Daten ändern“ die Karte gleich auffrischen
+    $("reg-dialog").addEventListener("close", () => { if (kkId && d.open) kkRefresh().catch(e => kkShow(e.message)); });
+    return d;
+  }
+  async function openCard(id) {
+    const d = kkDialog();
+    kkId = id;
+    kkShow("");
+    $("kk-body").innerHTML = '<p class="muted">Wird geladen …</p>';
+    if (!d.open) d.showModal();
+    try { await kkLoad(); kkRender(); } catch (e) { kkShow(e.message); }
+  }
+  // Überall: Namen mit data-card öffnen die Karteikarte (vor allen anderen Klicks dieser Zeile)
+  document.addEventListener("click", ev => {
+    const n = ev.target.closest("[data-card]");
+    if (!n) return;
+    ev.preventDefault(); ev.stopPropagation();
+    openCard(n.dataset.card);
+  }, true);
+  document.addEventListener("keydown", ev => {
+    const n = ev.target.closest && ev.target.closest("[data-card]");
+    if (n && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); openCard(n.dataset.card); }
   });
 
   // ---------- Reiter „Sehtests“: alle Sehtests mit Nummer und Datum, Personen nur für den Sehtest ----------
@@ -3212,7 +3335,7 @@
     const c = seCourse(r), state = sehtestState(r), day = sehtestDay(r, c);
     return `<article class="se-row" data-se="${r.id}">
         <div class="se-nr">${r.sehtest_nr ? esc(r.sehtest_nr) : '<span class="muted">ohne Nr.</span>'}</div>
-        <div class="se-who"><strong>${esc(r.last_name)}, ${esc(r.first_name)}</strong><br><span class="small muted">geb. ${birthText(r.birth_date)}${r.sehtest_id_no ? ` · Ausweis-Nr. ${esc(r.sehtest_id_no)}` : ""}${r.package === "komplett" ? " · Sehtest gebucht" : ""}${r.payment_method ? ` · bezahlt (${esc(payLabel(r.payment_method))})` : ""}</span></div>
+        <div class="se-who"><strong>${kkName(r, `${esc(r.last_name)}, ${esc(r.first_name)}`)}</strong><br><span class="small muted">geb. ${birthText(r.birth_date)}${r.sehtest_id_no ? ` · Ausweis-Nr. ${esc(r.sehtest_id_no)}` : ""}${r.package === "komplett" ? " · Sehtest gebucht" : ""}${r.payment_method ? ` · bezahlt (${esc(payLabel(r.payment_method))})` : ""}</span></div>
         <div class="se-day small">${day ? birthText(day) : "–"}</div>
         <div class="se-res small ${r.sehtest_passed === true ? "ok" : r.sehtest_passed === false ? "no" : ""}">${r.sehtest_void_at ? "" : state || "noch offen"}${issuedTag(r)}</div>
         <div class="se-act"><button class="btn btn-sm" type="button" data-st-run>${stRunLabel(r)}</button>
