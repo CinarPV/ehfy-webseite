@@ -1018,3 +1018,7 @@ dialog#cancel-notice-dialog.cn-dlg .btn-row{margin-bottom:20px}
 .kk-hit:last-child { border-bottom: 0; }
 .kk-hit .small { display: block; }
 .kk-hit:hover, .kk-hit.sel { background: var(--aid-light); }
+/* Karteikarte: Sehtest antippen → Protokoll */
+.kk-proto { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; text-align: left; font: inherit; color: inherit; background: var(--soft); border: 1.5px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer; }
+.kk-proto:hover, .kk-proto:focus-visible { border-color: var(--aid); outline: none; }
+.kk-proto-go { font-size: .82rem; font-weight: 800; color: var(--aid-dark); }
