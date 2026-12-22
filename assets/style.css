@@ -1007,3 +1007,14 @@ dialog#cancel-notice-dialog.cn-dlg .btn-row{margin-bottom:20px}
 .kk-more { margin: 4px 0 8px; }
 .kk-h { margin: 14px 0 0; font-size: 1rem; }
 @media (max-width: 640px) { .kk-glance { grid-template-columns: 1fr; } }
+
+/* ---------- Schnellsuche auf jeder Seite (öffnet die Karteikarte) ---------- */
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.kk-search { position: relative; margin: -12px 0 20px; }
+.kk-search input { width: 100%; box-sizing: border-box; padding: 12px 14px; font: inherit; font-size: 16px; border: 2px solid var(--line); border-radius: 14px; background: #fff; color: var(--ink); }
+.kk-search input:focus { border-color: var(--aid); outline: none; }
+.kk-results { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 40; max-height: 60vh; overflow: auto; background: #fff; border: 2px solid var(--line); border-radius: 14px; box-shadow: 0 12px 30px rgba(10, 37, 64, .18); }
+.kk-hit { display: block; width: 100%; text-align: left; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line); background: none; font: inherit; color: var(--ink); cursor: pointer; }
+.kk-hit:last-child { border-bottom: 0; }
+.kk-hit .small { display: block; }
+.kk-hit:hover, .kk-hit.sel { background: var(--aid-light); }

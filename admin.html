@@ -43,7 +43,7 @@
         <!-- Übersicht -->
         <div id="app-view" class="hidden">
           <div class="admin-top no-print">
-            <h1>Verwaltung <span class="small muted" style="font-weight:600">Version 193</span></h1>
+            <h1>Verwaltung <span class="small muted" style="font-weight:600">Version 194</span></h1>
             <div class="sync-mini" id="sync-bar" role="status">
               <span class="sync-dot" id="sync-dot"></span>
               <span id="sync-text" class="small"></span>
@@ -71,6 +71,12 @@
               <button type="button" id="logout">Abmelden</button>
             </div>
           </nav>
+          <!-- Schnellsuche auf jeder Seite: Treffer öffnet die Karteikarte -->
+          <div class="kk-search no-print" role="search">
+            <label for="kk-q" class="visually-hidden">Schüler suchen</label>
+            <input id="kk-q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="🔍 Schüler suchen: Vorname, Nachname oder Sehtest-Nr. (z. B. S26-012)" aria-controls="kk-results" aria-expanded="false">
+            <div id="kk-results" class="kk-results hidden" role="listbox"></div>
+          </div>
 
           <!-- Start: was heute ansteht und was zu erledigen ist -->
           <div id="start-view" class="no-print" data-section="start">
